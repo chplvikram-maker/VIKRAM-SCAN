@@ -3,6 +3,7 @@ export interface Product {
   name: string;
   category: string;
   uom: string;
+  pcsPerBox?: number;
 }
 
 export interface HistoryEntry {
@@ -15,6 +16,8 @@ export interface HistoryEntry {
   uom: string;
   type: 'IN' | 'OUT' | 'AUDIT';
   remarks?: string;
+  deviceInfo?: string;
+  location?: string;
 }
 
 export interface PendingSync {
@@ -29,6 +32,8 @@ export interface PendingSync {
     uom: string;
     type: 'IN' | 'OUT' | 'AUDIT';
     remarks?: string;
+    deviceInfo?: string;
+    location?: string;
   };
   timestamp: string;
   attempts?: number;

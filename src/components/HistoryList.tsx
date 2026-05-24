@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { HistoryEntry } from '../types';
-import { Clock, Edit2, Search, ArrowUpDown, Calendar, Hash, Filter, X, ChevronDown, Check, ClipboardCheck, Box, History, CheckCircle2 } from 'lucide-react';
+import { Clock, Edit2, Search, ArrowUpDown, Calendar, Hash, Filter, X, ChevronDown, Check, ClipboardCheck, Box, History, CheckCircle2, Smartphone, Monitor, MapPin } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 
@@ -449,10 +449,19 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
                           {entry.type === 'AUDIT' ? 'AUDIT' : entry.type || 'IN'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-natural-muted flex items-center gap-2 mt-0.5 font-black uppercase tracking-wider">
+                      <div className="text-[11px] text-natural-muted flex items-center flex-wrap gap-2 mt-0.5 font-black uppercase tracking-wider">
                         <span>{entry.barcode}</span>
                         <span className="text-natural-border">•</span>
                         <span>{new Date(entry.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        {entry.location && (
+                          <>
+                            <span className="text-natural-border">•</span>
+                            <span className="inline-flex items-center gap-1 text-natural-accent font-black">
+                              <MapPin className="w-2.5 h-2.5" />
+                              {entry.location}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -502,6 +511,27 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
                             {new Date(entry.date).toLocaleString()}
                           </p>
                         </div>
+                        {entry.location && (
+                          <div className="space-y-1">
+                            <span className="text-[10px] font-black text-natural-muted uppercase tracking-widest">Location</span>
+                            <p className="text-[11px] font-bold text-natural-accent uppercase leading-tight flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5" />
+                              {entry.location}
+                            </p>
+                          </div>
+                        )}
+                        {entry.deviceInfo && (
+                          <div className="col-span-2 flex items-center gap-2 p-2 bg-zinc-50 rounded-lg border border-zinc-100">
+                            {entry.deviceInfo.toLowerCase().includes('ios') || entry.deviceInfo.toLowerCase().includes('android') || entry.deviceInfo.toLowerCase().includes('iphone') ? (
+                              <Smartphone className="w-3 h-3 text-natural-muted" />
+                            ) : (
+                              <Monitor className="w-3 h-3 text-natural-muted" />
+                            )}
+                            <span className="text-[9px] font-black text-natural-muted uppercase tracking-[0.1em]">
+                              Operator Device: {entry.deviceInfo}
+                            </span>
+                          </div>
+                        )}
                         {entry.remarks && (
                           <div className="col-span-2 space-y-1 bg-natural-bg/50 p-3 rounded-xl border border-natural-border/30">
                             <span className="text-[10px] font-black text-natural-muted uppercase tracking-widest flex items-center gap-2">

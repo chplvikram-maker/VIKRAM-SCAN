@@ -16,6 +16,10 @@ function doGet(e) {
     return getHistory(e.parameter.username);
   }
 
+  if (action === 'get_products') {
+    return getProducts();
+  }
+
   return response({ error: 'Invalid action' });
 }
 
@@ -32,6 +36,39 @@ function doPost(e) {
   }
 
   return response({ error: 'Invalid action' });
+}
+
+function getProducts() {
+  let sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('MASTER');
+  if (!sheet) {
+    sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Master');
+  }
+  if (!sheet) {
+    const sheets = SpreadsheetApp.getActiveSpreadsheet().getSheets();
+    if (sheets.length > 0) sheet = sheets[0];
+  }
+  
+  if (!sheet) return response({ success: false, error: 'No sheets found in spreadsheet' });
+  
+  const values = sheet.getDataRange().getValues();
+  const products = [];
+  
+  // Skip header row
+  for (let i = 1; i < values.length; i++) {
+    const barcodeValue = values[i][0];
+    const nameValue = values[i][1];
+    if (barcodeValue === undefined || barcodeValue === null || barcodeValue === '') continue;
+    
+    products.push({
+      barcode: String(barcodeValue).trim(),
+      name: String(nameValue || 'Unnamed Product').trim(),
+      category: String(values[i][2] || 'Default').trim(),
+      uom: String(values[i][3] || 'PCS').trim(),
+      pcsPerBox: (values[i][4] !== undefined && values[i][4] !== null && values[i][4] !== '') ? Number(values[i][4]) : undefined
+    });
+  }
+  
+  return response({ success: true, products: products });
 }
 
 function getProduct(barcode) {
@@ -62,7 +99,8 @@ function getProduct(barcode) {
           barcode: values[i][0],
           name: values[i][1] || 'Unnamed Product',
           category: values[i][2] || 'Default',
-          uom: values[i][3] || 'PCS'
+          uom: values[i][3] || 'PCS',
+          pcsPerBox: (values[i][4] !== undefined && values[i][4] !== null && values[i][4] !== '') ? Number(values[i][4]) : undefined
         }
       });
     }
@@ -77,9 +115,9 @@ function submitEntry(data) {
   if (!sheet) {
     sheet = SpreadsheetApp.getActiveSpreadsheet().insertSheet('STOCK_ENTRY');
     sheet.appendRow([
-      'Date', 'Barcode', 'Name', 'Category', 'Quantity', 'UOM', 'Type', 'Username', 'Remarks'
+      'Date', 'Barcode', 'Name', 'Category', 'Quantity', 'UOM', 'Type', 'Username', 'Remarks', 'DeviceInfo', 'Location'
     ]);
-    sheet.getRange(1, 1, 1, 9).setFontWeight('bold').setBackground('#f3f3f3');
+    sheet.getRange(1, 1, 1, 11).setFontWeight('bold').setBackground('#f3f3f3');
     sheet.setFrozenRows(1);
   }
   
@@ -94,7 +132,9 @@ function submitEntry(data) {
     data.uom,
     data.type || 'IN',
     data.username,
-    data.remarks || ''
+    data.remarks || '',
+    data.deviceInfo || '',
+    data.location || ''
   ]);
   
   return response({ success: true });
@@ -120,7 +160,9 @@ function getHistory(username) {
       quantity: row[4],
       uom: row[5],
       type: row[6] || 'IN',
-      remarks: row[8] || ''
+      remarks: row[8] || '',
+      deviceInfo: row[9] || '',
+      location: row[10] || ''
     }));
     
   return response({ success: true, history });
@@ -138,10 +180,14 @@ function updateLastEntry(data) {
     return response({ success: false, error: 'Cannot update: Last entry belongs to another user' });
   }
 
-  // Update quantity (col 5), type (col 7) and remarks (col 9)
+  // Update quantity (col 5), type (col 7), remarks (col 9), deviceInfo (col 10) and location (col 11)
   sheet.getRange(lastRow, 5).setValue(data.quantity);
   sheet.getRange(lastRow, 7).setValue(data.type || 'IN');
   sheet.getRange(lastRow, 9).setValue(data.remarks || '');
+  sheet.getRange(lastRow, 10).setValue(data.deviceInfo || '');
+  
+  // Securely update location if provided or ensure we write to 11th column
+  sheet.getRange(lastRow, 11).setValue(data.location || '');
   return response({ success: true });
 }
 

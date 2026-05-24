@@ -1,11 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
-import { Scan, LogOut, PackageSearch, AlertCircle, RefreshCcw, Wifi, WifiOff, CloudOff, CloudUpload, ArrowRight, Check, Trash2, RotateCw, Edit2 } from 'lucide-react';
+import { LogOut, PackageSearch, AlertCircle, RefreshCcw, Wifi, WifiOff, CloudOff, CloudUpload, Check, Trash2, RotateCw, Edit2, MapPin, ChevronDown } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './lib/utils';
 
 import Login from './components/Login';
-import Scanner from './components/Scanner';
 import InventoryForm from './components/InventoryForm';
 import HistoryList from './components/HistoryList';
 import { Product, HistoryEntry, ApiResponse, PendingSync } from './types';
@@ -14,9 +13,18 @@ import { playScanSound, triggerVibrate } from './lib/utils';
 const RAW_API_URL = import.meta.env.VITE_SHEETS_API_URL;
 const API_URL = RAW_API_URL?.trim();
 
+const DEFAULT_PRODUCTS: Product[] = [
+  { barcode: "W-101", name: "Premium Hex Bolt", category: "FASTENERS", uom: "PCS", pcsPerBox: 100 },
+  { barcode: "W-102", name: "Nylon Lock Nut M8", category: "FASTENERS", uom: "PCS", pcsPerBox: 200 },
+  { barcode: "P-201", name: "Heavy Cardboard Box", category: "PACKAGING", uom: "PCS", pcsPerBox: 25 },
+  { barcode: "P-202", name: "Stretch Wrap Film 500mm", category: "PACKAGING", uom: "ROLL", pcsPerBox: 6 },
+  { barcode: "C-301", name: "Industrial Cyanoacrylate", category: "ADHESIVES", uom: "BTL", pcsPerBox: 12 },
+  { barcode: "C-302", name: "Masking Tape 2-inch", category: "CONSUMABLES", uom: "ROLL", pcsPerBox: 36 },
+  { barcode: "E-401", name: "Digital Caliper 150mm", category: "TOOLS", uom: "PCS", pcsPerBox: 1 }
+];
+
 export default function App() {
   const [user, setUser] = useState<string | null>(localStorage.getItem('inventory_user'));
-  const [isScanning, setIsScanning] = useState(false);
   const [scannedProduct, setScannedProduct] = useState<Product | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -29,57 +37,6 @@ export default function App() {
     return (envValue && !envValue.includes('...')) ? envValue.trim() : '';
   });
 
-  const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
-  const [permissionRequested, setPermissionRequested] = useState(false);
-
-  // Check camera permission status without triggering prompt
-  useEffect(() => {
-    const checkPermission = async () => {
-      try {
-        // Some browsers don't support 'camera' query or permissions API
-        if (navigator.permissions && navigator.permissions.query) {
-          const result = await navigator.permissions.query({ name: 'camera' as any });
-          if (result.state === 'granted') {
-            setHasCameraPermission(true);
-          } else if (result.state === 'denied') {
-            setHasCameraPermission(false);
-          } else {
-            // It's 'prompt' - we'll show a soft-prompt first
-            setHasCameraPermission(null);
-          }
-
-          result.onchange = () => {
-            if (result.state === 'granted') setHasCameraPermission(true);
-            if (result.state === 'denied') setHasCameraPermission(false);
-          };
-        } else {
-          // Fallback: Just try to get it if we are ready
-          // But maybe only when they first try to scan
-        }
-      } catch (e) {
-        console.warn('Permissions API error:', e);
-      }
-    };
-
-    if (user && apiUrl) {
-      checkPermission();
-    }
-  }, [user, apiUrl]);
-
-  const requestPermission = async () => {
-    setPermissionRequested(true);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-      stream.getTracks().forEach(track => track.stop()); // Close immediately
-      setHasCameraPermission(true);
-    } catch (err) {
-      setHasCameraPermission(false);
-      toast.error('Camera access was denied.');
-    } finally {
-      setPermissionRequested(false);
-    }
-  };
-
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState(0);
@@ -90,16 +47,46 @@ export default function App() {
     return (localStorage.getItem('quick_scan_type') as 'IN' | 'OUT' | 'AUDIT') || 'IN';
   });
 
+  const [selectedLocation, setSelectedLocation] = useState<string>(() => {
+    return localStorage.getItem('inventory_location') || 'Main Warehouse';
+  });
+
+  const [products, setProducts] = useState<Product[]>(() => {
+    const saved = localStorage.getItem('master_products');
+    return saved ? JSON.parse(saved) : DEFAULT_PRODUCTS;
+  });
+  const [itemSearch, setItemSearch] = useState('');
+  const [itemDropdownOpen, setItemDropdownOpen] = useState(false);
+
   useEffect(() => {
     localStorage.setItem('quick_scan_mode', String(quickScanMode));
     localStorage.setItem('quick_scan_type', quickScanType);
-  }, [quickScanMode, quickScanType]);
+    localStorage.setItem('inventory_location', selectedLocation);
+  }, [quickScanMode, quickScanType, selectedLocation]);
   const [pendingSyncs, setPendingSyncs] = useState<PendingSync[]>(() => {
     const saved = localStorage.getItem('pending_inventory_syncs');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [configInput, setConfigInput] = useState('');
+  const [deviceInfo] = useState(() => {
+    const ua = navigator.userAgent;
+    let browser = "Browser";
+    let os = "OS";
+
+    if (ua.includes("Firefox")) browser = "Firefox";
+    else if (ua.includes("Chrome")) browser = "Chrome";
+    else if (ua.includes("Safari")) browser = "Safari";
+    else if (ua.includes("Edge")) browser = "Edge";
+
+    if (ua.includes("Windows")) os = "Windows";
+    else if (ua.includes("Mac")) os = "Mac";
+    else if (ua.includes("Linux")) os = "Linux";
+    else if (ua.includes("Android")) os = "Android";
+    else if (ua.includes("iPhone") || ua.includes("iPad")) os = "iOS";
+
+    return `${os} (${browser})`;
+  });
 
   const fetchHistory = useCallback(async (username: string) => {
     if (!apiUrl) return;
@@ -125,6 +112,31 @@ export default function App() {
       console.error('History fetch failed:', e);
       const msg = e instanceof Error ? e.message : 'Unknown connection error';
       toast.error(`History Fetch Failed: ${msg}`, { id: 'fetch-error' });
+    }
+  }, [apiUrl]);
+
+  const fetchProducts = useCallback(async () => {
+    if (!apiUrl) return;
+    
+    try {
+      const res = await fetch(`${apiUrl}?action=get_products`, {
+        mode: 'cors',
+        cache: 'no-cache'
+      });
+      
+      if (!res.ok) {
+        throw new Error(`Server Error: ${res.status}`);
+      }
+      
+      const data = await res.json();
+      if (data.success && data.products) {
+        setProducts(data.products);
+        localStorage.setItem('master_products', JSON.stringify(data.products));
+      } else {
+        console.warn('get_products returned success=false:', data.error);
+      }
+    } catch (e) {
+      console.warn('Products fetch failed (retained local cache/fallback):', e);
     }
   }, [apiUrl]);
 
@@ -313,8 +325,9 @@ export default function App() {
   useEffect(() => {
     if (user && apiUrl) {
       fetchHistory(user);
+      fetchProducts();
     }
-  }, [user, apiUrl, fetchHistory]);
+  }, [user, apiUrl, fetchHistory, fetchProducts]);
 
   const handleLogin = (username: string) => {
     setUser(username);
@@ -325,80 +338,9 @@ export default function App() {
   const handleLogout = () => {
     setUser(null);
     localStorage.removeItem('inventory_user');
-    setIsScanning(false);
   };
 
-  const handleScan = useCallback(async (barcode: string) => {
-    if (!apiUrl) {
-      toast.error('Sheets API URL not configured!');
-      return;
-    }
-    
-    // In Quick Scan mode, we don't necessarily want to stop the whole session
-    if (!quickScanMode) {
-      setIsScanning(false);
-    }
-    
-    setIsFetching(true);
-    playScanSound();
-    triggerVibrate();
-
-    try {
-      const res = await fetch(`${apiUrl}?action=get_product&barcode=${encodeURIComponent(barcode)}`, {
-        mode: 'cors'
-      });
-      
-      if (!res.ok) {
-        throw new Error(`Server Response: ${res.status}`);
-      }
-      
-      let data: ApiResponse<Product>;
-      try {
-        data = await res.json();
-      } catch (parseErr) {
-        throw new Error('Invalid response from script. Check deployment settings.');
-      }
-
-      if (data.success && data.product) {
-        if (quickScanMode) {
-          // Auto-submit 1 unit immediately using current session type
-          handleSubmitEntry(1, quickScanType, undefined, data.product);
-        } else {
-          setScannedProduct(data.product);
-        }
-      } else {
-        // If product not found, we always show the prompt regardless of quickScanMode
-        // because we need a name
-        setIsScanning(false); 
-        const errorMsg = data.error || 'Product Not Found';
-        const quickAdd = confirm(`${errorMsg}\n\nWould you like to log this as a New Product?`);
-        if (quickAdd) {
-          const name = prompt('Enter Product Name:');
-          if (name) {
-            setScannedProduct({
-              barcode: barcode,
-              name: name,
-              category: 'NEW / UNKNOWN',
-              uom: 'PCS'
-            });
-          } else {
-            setIsScanning(true);
-          }
-        } else {
-          setIsScanning(true);
-        }
-      }
-    } catch (e) {
-      console.error('Scan fetch failed:', e);
-      const msg = e instanceof Error ? e.message : 'Is the script published as "Anyone"?';
-      toast.error(`Scan Failed: ${msg}`);
-      if (!quickScanMode) setIsScanning(true);
-    } finally {
-      setIsFetching(false);
-    }
-  }, [apiUrl, quickScanMode, user]);
-
-  const handleSubmitEntry = async (quantity: number, type: 'IN' | 'OUT' | 'AUDIT' = 'IN', remarks?: string, productToSubmit?: Product, autoResume?: boolean) => {
+  const handleSubmitEntry = async (quantity: number, type: 'IN' | 'OUT' | 'AUDIT' = 'IN', remarks?: string, productToSubmit?: Product, autoResume?: boolean, location?: string) => {
     const product = productToSubmit || scannedProduct;
     if (!product || !user || !apiUrl) return;
 
@@ -411,7 +353,9 @@ export default function App() {
       uom: product.uom,
       quantity,
       type,
-      remarks
+      remarks,
+      deviceInfo,
+      location: location || selectedLocation
     };
 
     // Optimistic UI Update
@@ -436,7 +380,6 @@ export default function App() {
       toast.success('Queued offline.', { icon: '💾' });
       if (!productToSubmit) setScannedProduct(null);
       setIsSubmitting(false);
-      if (autoResume) setIsScanning(true);
       return;
     }
 
@@ -463,7 +406,6 @@ export default function App() {
         });
         if (!productToSubmit) setScannedProduct(null);
         fetchHistory(user);
-        if (autoResume) setIsScanning(true);
       } else {
         // Rollback optimistic update
         setHistory(prev => prev.filter(e => e.id !== tempId));
@@ -483,7 +425,6 @@ export default function App() {
       setPendingSyncs(prev => [...prev, newSync]);
       toast.success('Local save fallback.', { id: toastId });
       if (!productToSubmit) setScannedProduct(null);
-      if (autoResume) setIsScanning(true);
     } finally {
       setIsSubmitting(false);
     }
@@ -496,7 +437,7 @@ export default function App() {
     setEditingEntry(history[0]);
   };
 
-  const handleUpdateEntry = async (quantity: number, type: 'IN' | 'OUT' | 'AUDIT' = 'IN', remarks?: string) => {
+  const handleUpdateEntry = async (quantity: number, type: 'IN' | 'OUT' | 'AUDIT' = 'IN', remarks?: string, location?: string) => {
     if (!editingEntry || !user || !apiUrl) return;
 
     setIsSubmitting(true);
@@ -510,7 +451,9 @@ export default function App() {
       uom: editingEntry.uom,
       quantity,
       type,
-      remarks
+      remarks,
+      deviceInfo,
+      location: location !== undefined ? location : (editingEntry.location || selectedLocation)
     };
 
     if (!isOnline) {
@@ -625,99 +568,6 @@ export default function App() {
     );
   }
 
-  // Camera Permission Guard UI
-  if (hasCameraPermission === false) {
-    return (
-      <div className="min-h-screen bg-natural-bg flex items-center justify-center p-6 text-center">
-        <div className="max-w-sm space-y-8">
-          <div className="w-24 h-24 bg-red-100 rounded-[3rem] flex items-center justify-center mx-auto shadow-xl shadow-red-200/50">
-            <Scan className="w-12 h-12 text-red-600" />
-          </div>
-          <div className="space-y-3">
-            <h1 className="text-3xl font-black text-natural-text tracking-tight">Camera Required</h1>
-            <p className="text-sm text-natural-muted font-medium px-4 leading-relaxed">
-              VIKRAM SCAN needs camera access to read barcodes. Please enable camera permissions in your browser settings.
-            </p>
-          </div>
-          <div className="p-6 bg-white rounded-3xl border border-natural-border/50 text-left space-y-4 shadow-sm">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 bg-natural-bg rounded-full flex items-center justify-center text-[10px] font-black">1</div>
-              <p className="text-[11px] font-bold text-natural-muted uppercase tracking-wider">Tap the lock icon in the URL bar</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 bg-natural-bg rounded-full flex items-center justify-center text-[10px] font-black">2</div>
-              <p className="text-[11px] font-bold text-natural-muted uppercase tracking-wider">Change Camera to "Allow"</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 bg-natural-bg rounded-full flex items-center justify-center text-[10px] font-black">3</div>
-              <p className="text-[11px] font-bold text-natural-muted uppercase tracking-wider">Refresh the browser page</p>
-            </div>
-          </div>
-          <button 
-            onClick={() => window.location.reload()}
-            className="w-full py-5 bg-natural-text text-white rounded-2.5xl font-bold uppercase tracking-widest text-sm shadow-xl hover:bg-black transition-all"
-          >
-            I've enabled it, Refresh
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // Soft Prompt before browser prompt
-  if (hasCameraPermission === null) {
-    return (
-      <div className="min-h-screen bg-natural-bg flex items-center justify-center p-6 text-center relative overflow-hidden">
-        <div className="absolute inset-0 bg-natural-accent opacity-5 rounded-full blur-[100px] -top-1/2 -left-1/2 scale-150 pointer-events-none" />
-        <div className="max-w-sm space-y-12 relative z-10">
-          <motion.div
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="w-32 h-32 bg-natural-accent rounded-[3rem] flex items-center justify-center mx-auto shadow-2xl shadow-natural-accent/30 rotate-3"
-          >
-            <Scan className="w-16 h-16 text-white -rotate-3" />
-          </motion.div>
-          
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <h1 className="text-4xl font-black text-natural-text tracking-tighter leading-none">
-                CAMERA ACCESS<br />
-                <span className="text-natural-accent">REQUIRED</span>
-              </h1>
-              <p className="text-[10px] text-natural-muted font-bold uppercase tracking-[0.3em]">Hardware Initialization</p>
-            </div>
-            <p className="text-sm text-natural-muted font-medium px-6 leading-relaxed">
-              VIKRAM SCAN uses your device camera to identify and log inventory items instantly.
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            <button 
-              onClick={requestPermission}
-              disabled={permissionRequested}
-              className="w-full py-5 bg-natural-text text-white rounded-[2rem] font-bold uppercase tracking-[0.15em] text-sm shadow-2xl shadow-black/20 hover:scale-[1.02] active:scale-[0.98] transition-all flex items-center justify-center gap-3"
-            >
-              {permissionRequested ? (
-                <>
-                  <RefreshCcw className="w-4 h-4 animate-spin" />
-                  Requesting...
-                </>
-              ) : (
-                <>
-                  Enable Camera
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-            <p className="text-[9px] text-natural-muted font-black uppercase tracking-widest opacity-50">
-              One-time setup required
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-natural-bg pb-24">
       <Toaster position="top-center" />
@@ -726,7 +576,7 @@ export default function App() {
       <header className="sticky top-0 z-40 bg-natural-screen/80 backdrop-blur-lg border-b border-natural-border px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-natural-accent rounded-xl shadow-sm">
-            <Scan className="w-5 h-5 text-white" />
+            <PackageSearch className="w-5 h-5 text-white" />
           </div>
           <div>
             <div className="flex items-center gap-1.5 leading-none">
@@ -752,6 +602,43 @@ export default function App() {
       </header>
 
       <main className="max-w-md mx-auto p-6 space-y-8">
+        {/* Active Storage Location Selector Card */}
+        <div className="bg-white border border-natural-border p-5 rounded-3xl shadow-md space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-natural-accent/10 flex items-center justify-center text-natural-accent shrink-0">
+                <MapPin className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-xs font-black text-natural-muted uppercase tracking-[0.15em] leading-none">Active Station</h3>
+                <p className="text-sm font-black text-natural-text mt-1 truncate">{selectedLocation}</p>
+              </div>
+            </div>
+            
+            <div className="relative shrink-0">
+              <select
+                value={selectedLocation}
+                onChange={(e) => setSelectedLocation(e.target.value)}
+                className="appearance-none bg-natural-bg hover:bg-natural-border border border-natural-border hover:border-natural-accent text-[11px] font-black uppercase tracking-wider text-natural-text py-2 pl-4 pr-9 rounded-full cursor-pointer transition-all outline-none"
+              >
+                {["Main Warehouse", "Warehouse A", "Warehouse B", "Cold Storage", "Aisle 1", "Aisle 2", "Receiving Dock"].map(loc => (
+                  <option key={loc} value={loc}>{loc}</option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-natural-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
+          
+          <div className="flex items-center gap-2 pt-1">
+            <input
+              type="text"
+              placeholder="ENTER CUSTOM BIN / RACK ZONE..."
+              value={selectedLocation}
+              onChange={(e) => setSelectedLocation(e.target.value)}
+              className="w-full text-[10px] font-bold tracking-wider uppercase p-3 bg-natural-bg border border-natural-border/60 focus:border-natural-accent rounded-xl outline-none placeholder:text-natural-muted/50"
+            />
+          </div>
+        </div>
         {/* Enhanced Offline Sync Queue */}
         {pendingSyncs.length > 0 && (
           <motion.div 
@@ -899,16 +786,12 @@ export default function App() {
             )}
           </motion.div>
         )}
-        {/* Scanner Component */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between px-1">
+        {/* Quick Log Toolbar */}
+        <div className="bg-white border text-natural-text border-natural-border p-5 rounded-[2rem] shadow-md space-y-4 animate-in fade-in duration-300">
+          <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className={cn(
-                "w-2.5 h-2.5 rounded-full animate-pulse",
-                isScanning ? "bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]" : "bg-natural-muted"
-              )} />
               <span className="text-[11px] font-black text-natural-muted uppercase tracking-[0.2em]">
-                {isScanning ? 'Scanner Active' : 'Scanner Standby'}
+                Logging Settings
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -963,76 +846,146 @@ export default function App() {
               )}
             </div>
           </div>
-          <AnimatePresence mode="wait">
-            {isScanning ? (
-              <motion.div
-                key="scanner"
-                initial={{ opacity: 0, y: 20, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="overflow-hidden rounded-[2.5rem] border-4 border-natural-border shadow-2xl bg-black"
-              >
-                <Scanner onScan={handleScan} isScanning={isScanning} />
-                <button
-                  onClick={() => setIsScanning(false)}
-                  className="w-full py-6 bg-white/5 hover:bg-white/10 text-white font-black transition-all text-xs uppercase tracking-[0.4em] border-t border-white/5 active:bg-red-900/40"
-                >
-                  Terminate Session
-                </button>
-              </motion.div>
-            ) : (
-              <motion.div
-                key="scan-btn"
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.9 }}
-                className="aspect-square flex items-center justify-center p-2"
-              >
-                <button
-                  onClick={() => setIsScanning(true)}
-                  disabled={isFetching}
-                  className="w-full h-full rounded-[4rem] bg-white border-2 border-natural-border flex flex-col items-center justify-center gap-8 hover:border-natural-accent group transition-all shadow-xl shadow-black/5 active:scale-[0.98]"
-                >
-                  <div className="w-32 h-32 bg-natural-bg rounded-full flex items-center justify-center group-hover:scale-110 transition-transform shadow-inner relative">
-                    <div className="absolute inset-0 bg-natural-accent opacity-0 group-hover:opacity-10 rounded-full transition-opacity" />
-                    {isFetching ? (
-                      <RefreshCcw className="w-12 h-12 text-natural-accent animate-spin" />
-                    ) : (
-                      <Scan className="w-12 h-12 text-natural-accent" />
-                    )}
-                  </div>
-                  <div className="text-center space-y-2">
-                    <span className="text-3xl font-black text-natural-text block tracking-tighter">START SCANNER</span>
-                    <span className="text-xs text-natural-muted font-bold uppercase tracking-[0.3em] opacity-60 px-4">Initialization Ready</span>
-                  </div>
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
         </div>
 
-        {/* Manual Lookup */}
-        {!isScanning && (
-          <motion.div 
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="relative group mt-4"
-          >
-            <div className="absolute inset-0 bg-natural-accent/5 blur-xl group-focus-within:bg-natural-accent/10 transition-all rounded-3xl" />
-            <PackageSearch className="absolute left-6 top-1/2 -translate-y-1/2 w-5 h-5 text-natural-muted group-focus-within:text-natural-accent transition-colors z-10" />
-            <input 
-              type="text" 
-              placeholder="MANUAL BARCODE LOOKUP..."
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  handleScan((e.target as HTMLInputElement).value);
-                  (e.target as HTMLInputElement).value = '';
-                }
-              }}
-              className="relative w-full pl-16 pr-6 py-5 bg-white rounded-[2rem] border-2 border-natural-border focus:border-natural-accent outline-none transition-all text-natural-text font-bold text-xs tracking-[0.1em] shadow-lg shadow-black/5 z-0"
-            />
-          </motion.div>
-        )}
+        {/* Product Catalog Quick-Selector Dropdown */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="bg-white border text-natural-text border-natural-border p-5 rounded-[2rem] shadow-md space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-natural-accent/10 flex items-center justify-center text-natural-accent shrink-0">
+                <PackageSearch className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-xs font-black text-natural-muted uppercase tracking-[0.15em] leading-none">Catalog Directory</h3>
+                <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider mt-1 truncate">
+                  {products.length === DEFAULT_PRODUCTS.length ? 'Default Directory' : 'Sheet Directory Enabled'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  toast.promise(fetchProducts(), {
+                    loading: 'Reloading catalog...',
+                    success: 'Catalog refreshed!',
+                    error: 'Catalog refresh failed'
+                  });
+                }}
+                className="px-2.5 py-1.5 hover:bg-natural-bg text-[9px] font-black uppercase text-natural-muted tracking-wide rounded-xl border border-natural-border transition-all flex items-center gap-1 bg-white"
+                title="Force Sync Catalog"
+              >
+                <RefreshCcw className="w-2.5 h-2.5" />
+                Sync
+              </button>
+            </div>
+          </div>
+
+          {/* Custom Interactive Dropdown / Search Combobox */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setItemDropdownOpen(!itemDropdownOpen)}
+              className="w-full p-4 bg-zinc-50 border border-natural-border hover:border-natural-accent rounded-2xl flex items-center justify-between text-left transition-all group"
+            >
+              <div className="truncate">
+                <span className="text-[10px] font-black text-natural-muted uppercase tracking-[0.15em] block leading-none mb-1">Select Item</span>
+                <span className="text-[11px] font-bold text-natural-text uppercase tracking-wider">
+                  Browse directory list...
+                </span>
+              </div>
+              <ChevronDown className={cn("w-4 h-4 text-natural-muted group-hover:text-natural-accent transition-transform", itemDropdownOpen && "rotate-180")} />
+            </button>
+
+            <AnimatePresence>
+              {itemDropdownOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 5 }}
+                  className="absolute left-0 right-0 mt-2 p-3 bg-white border-2 border-natural-border rounded-2.5xl shadow-2xl z-20 space-y-2"
+                >
+                  {/* Inner filter box */}
+                  <div className="relative">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={itemSearch}
+                      onChange={(e) => setItemSearch(e.target.value)}
+                      placeholder="Search name, code, category..."
+                      className="w-full p-3 pl-9 bg-zinc-50 border border-natural-border/70 rounded-xl outline-none focus:border-natural-accent font-bold text-[10px] uppercase tracking-wider text-natural-text placeholder:text-zinc-400"
+                    />
+                    <PackageSearch className="w-4 h-4 text-natural-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                    {itemSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setItemSearch('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-black font-black text-[10px]"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Filtered Scrollable Row Items */}
+                  <div className="max-h-48 overflow-y-auto divide-y divide-zinc-100 rounded-xl border border-zinc-100 bg-white">
+                    {products.filter(p => {
+                      const term = itemSearch.toLowerCase();
+                      return (
+                        p.name.toLowerCase().includes(term) ||
+                        p.barcode.toLowerCase().includes(term) ||
+                        p.category.toLowerCase().includes(term)
+                      );
+                    }).length === 0 ? (
+                      <div className="p-4 text-center text-[10px] font-bold text-natural-muted uppercase tracking-wider">
+                        No matching catalog items found
+                      </div>
+                    ) : (
+                      products.filter(p => {
+                        const term = itemSearch.toLowerCase();
+                        return (
+                          p.name.toLowerCase().includes(term) ||
+                          p.barcode.toLowerCase().includes(term) ||
+                          p.category.toLowerCase().includes(term)
+                        );
+                      }).map((prod) => (
+                        <button
+                          key={prod.barcode}
+                          type="button"
+                          onClick={() => {
+                            if (quickScanMode) {
+                              handleSubmitEntry(1, quickScanType, undefined, prod);
+                            } else {
+                              setScannedProduct(prod);
+                            }
+                            setItemDropdownOpen(false);
+                            setItemSearch('');
+                          }}
+                          className="w-full p-3 text-left hover:bg-zinc-50/70 transition-colors flex items-center justify-between gap-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-black text-natural-text uppercase tracking-wide truncate">{prod.name}</p>
+                            <p className="text-[9px] text-zinc-400 font-bold mt-0.5 tracking-wider uppercase">
+                              {prod.barcode} • <span className="text-natural-accent">{prod.category}</span>
+                            </p>
+                          </div>
+                          <span className="px-2 py-0.5 bg-zinc-100 text-[8px] font-black text-zinc-500 rounded uppercase shrink-0">
+                            {prod.uom}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </motion.div>
 
         {/* History Section */}
         <HistoryList entries={history} onEditLast={handleEditLast} />
@@ -1044,8 +997,8 @@ export default function App() {
           <InventoryForm 
             product={scannedProduct} 
             isSubmitting={isSubmitting}
-            onSubmit={(qty, type, remarks) => handleSubmitEntry(qty, type, remarks)}
-            onBatchSubmit={(qty, type, remarks) => handleSubmitEntry(qty, type, remarks, undefined, true)}
+            initialLocation={selectedLocation}
+            onSubmit={(qty, type, remarks, location) => handleSubmitEntry(qty, type, remarks, undefined, false, location)}
             onCancel={() => setScannedProduct(null)}
           />
         )}
@@ -1064,8 +1017,9 @@ export default function App() {
             initialQuantity={editingEntry.quantity}
             initialType={editingEntry.type}
             initialRemarks={editingEntry.remarks}
+            initialLocation={editingEntry.location || selectedLocation}
             isSubmitting={isSubmitting}
-            onSubmit={(qty, type, remarks) => handleUpdateEntry(qty, type, remarks)}
+            onSubmit={(qty, type, remarks, location) => handleUpdateEntry(qty, type, remarks, location)}
             onCancel={() => setEditingEntry(null)}
             title="Update Entry"
           />
