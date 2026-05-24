@@ -13,14 +13,17 @@ import { playScanSound, triggerVibrate } from './lib/utils';
 const RAW_API_URL = import.meta.env.VITE_SHEETS_API_URL;
 const API_URL = RAW_API_URL?.trim();
 
-const DEFAULT_PRODUCTS: Product[] = [
-  { barcode: "W-101", name: "Premium Hex Bolt", category: "FASTENERS", uom: "PCS", pcsPerBox: 100 },
-  { barcode: "W-102", name: "Nylon Lock Nut M8", category: "FASTENERS", uom: "PCS", pcsPerBox: 200 },
-  { barcode: "P-201", name: "Heavy Cardboard Box", category: "PACKAGING", uom: "PCS", pcsPerBox: 25 },
-  { barcode: "P-202", name: "Stretch Wrap Film 500mm", category: "PACKAGING", uom: "ROLL", pcsPerBox: 6 },
-  { barcode: "C-301", name: "Industrial Cyanoacrylate", category: "ADHESIVES", uom: "BTL", pcsPerBox: 12 },
-  { barcode: "C-302", name: "Masking Tape 2-inch", category: "CONSUMABLES", uom: "ROLL", pcsPerBox: 36 },
-  { barcode: "E-401", name: "Digital Caliper 150mm", category: "TOOLS", uom: "PCS", pcsPerBox: 1 }
+const DEFAULT_PRODUCTS: Product[] = [];
+
+const PRESET_LOCATIONS = [
+  "A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08",
+  "B01", "B02", "B03", "B04", "B05", "B06", "B07",
+  "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", "C10",
+  "D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08", "D09", "D10", "D11", "D12", "D13", "D14", "D15", "D16", "D17",
+  "PA01", "PA02", "PA03", "PA04", "PA05", "PA06", "PA07", "PA08", "PA09", "PA10", "PA11", "PA12", "PA13", "PA14", "PA15", "PA16", "PA17", "PA18", "PA19", "PA20", "PA21", "PA22", "PA23", "PA24", "PA25",
+  "PB01", "PB02", "PB03", "PB04", "PB05", "PB06", "PB07", "PB08", "PB09", "PB10", "PB11", "PB12", "PB13", "PB14", "PB15", "PB16", "PB17", "PB18", "PB19", "PB20", "PB21", "PB22", "PB23", "PB24",
+  "PC01", "PC02", "PC03", "PC04", "PC05", "PC06", "PC07", "PC08", "PC09", "PC10", "PC11", "PC12", "PC13", "PC14", "PC15", "PC16", "PC17", "PC18", "PC19", "PC20", "PC21", "PC22", "PC23", "PC24",
+  "PD01", "PD02", "PD03", "PD04", "PD05", "PD06", "PD07", "PD08", "PD09", "PD10", "PD11", "PD12", "PD13", "PD14", "PD15", "PD16", "PD17", "PD18", "PD19", "PD20", "PD21", "PD22", "PD23", "PD24", "PD25", "PD26", "PD27", "PD28", "PD29", "PD30", "PD31", "PD32", "PD33", "PD34", "PD35"
 ];
 
 export default function App() {
@@ -48,7 +51,7 @@ export default function App() {
   });
 
   const [selectedLocation, setSelectedLocation] = useState<string>(() => {
-    return localStorage.getItem('inventory_location') || 'Main Warehouse';
+    return localStorage.getItem('inventory_location') || 'A01';
   });
 
   const [products, setProducts] = useState<Product[]>(() => {
@@ -69,24 +72,7 @@ export default function App() {
   });
 
   const [configInput, setConfigInput] = useState('');
-  const [deviceInfo] = useState(() => {
-    const ua = navigator.userAgent;
-    let browser = "Browser";
-    let os = "OS";
-
-    if (ua.includes("Firefox")) browser = "Firefox";
-    else if (ua.includes("Chrome")) browser = "Chrome";
-    else if (ua.includes("Safari")) browser = "Safari";
-    else if (ua.includes("Edge")) browser = "Edge";
-
-    if (ua.includes("Windows")) os = "Windows";
-    else if (ua.includes("Mac")) os = "Mac";
-    else if (ua.includes("Linux")) os = "Linux";
-    else if (ua.includes("Android")) os = "Android";
-    else if (ua.includes("iPhone") || ua.includes("iPad")) os = "iOS";
-
-    return `${os} (${browser})`;
-  });
+  const deviceInfo = '';
 
   const fetchHistory = useCallback(async (username: string) => {
     if (!apiUrl) return;
@@ -619,9 +605,9 @@ export default function App() {
               <select
                 value={selectedLocation}
                 onChange={(e) => setSelectedLocation(e.target.value)}
-                className="appearance-none bg-natural-bg hover:bg-natural-border border border-natural-border hover:border-natural-accent text-[11px] font-black uppercase tracking-wider text-natural-text py-2 pl-4 pr-9 rounded-full cursor-pointer transition-all outline-none"
+                className="appearance-none bg-natural-bg hover:bg-natural-border border border-natural-border hover:border-natural-accent text-[11px] font-black uppercase tracking-wider text-natural-text py-2 pl-4 pr-9 rounded-full cursor-pointer transition-all outline-none max-w-[150px]"
               >
-                {["Main Warehouse", "Warehouse A", "Warehouse B", "Cold Storage", "Aisle 1", "Aisle 2", "Receiving Dock"].map(loc => (
+                {PRESET_LOCATIONS.map(loc => (
                   <option key={loc} value={loc}>{loc}</option>
                 ))}
               </select>
@@ -862,7 +848,7 @@ export default function App() {
               <div className="min-w-0">
                 <h3 className="text-xs font-black text-natural-muted uppercase tracking-[0.15em] leading-none">Catalog Directory</h3>
                 <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider mt-1 truncate">
-                  {products.length === DEFAULT_PRODUCTS.length ? 'Default Directory' : 'Sheet Directory Enabled'}
+                  {products.length === 0 ? 'Empty Directory (Please Sync)' : 'Sheet Directory Enabled'}
                 </p>
               </div>
             </div>
@@ -998,6 +984,7 @@ export default function App() {
             product={scannedProduct} 
             isSubmitting={isSubmitting}
             initialLocation={selectedLocation}
+            presetLocations={PRESET_LOCATIONS}
             onSubmit={(qty, type, remarks, location) => handleSubmitEntry(qty, type, remarks, undefined, false, location)}
             onCancel={() => setScannedProduct(null)}
           />
@@ -1018,6 +1005,7 @@ export default function App() {
             initialType={editingEntry.type}
             initialRemarks={editingEntry.remarks}
             initialLocation={editingEntry.location || selectedLocation}
+            presetLocations={PRESET_LOCATIONS}
             isSubmitting={isSubmitting}
             onSubmit={(qty, type, remarks, location) => handleUpdateEntry(qty, type, remarks, location)}
             onCancel={() => setEditingEntry(null)}

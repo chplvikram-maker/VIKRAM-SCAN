@@ -15,6 +15,7 @@ interface InventoryFormProps {
   initialRemarks?: string;
   initialLocation?: string;
   title?: string;
+  presetLocations?: string[];
 }
 
 export default function InventoryForm({ 
@@ -26,7 +27,8 @@ export default function InventoryForm({
   initialType = 'IN',
   initialRemarks = '',
   initialLocation = '',
-  title = "Verify Entry"
+  title = "Verify Entry",
+  presetLocations = []
 }: InventoryFormProps) {
   const [quantity, setQuantity] = useState<string>(initialQuantity ? String(initialQuantity) : '0');
   const [type, setType] = useState<'IN' | 'OUT' | 'AUDIT'>(initialType);
@@ -302,23 +304,25 @@ export default function InventoryForm({
               <MapPin className="w-4 h-4 text-natural-muted absolute left-4 top-1/2 -translate-y-1/2" />
             </div>
             
-            <div className="flex flex-wrap gap-1 bg-zinc-50 p-1.5 rounded-xl border border-zinc-100 max-h-24 overflow-y-auto">
-              {["Warehouse A", "Warehouse B", "Cold Storage", "Aisle 1", "Aisle 2", "Receiving Dock"].map((loc) => (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => setLocation(loc)}
-                  className={cn(
-                    "px-2.5 py-1 text-[8px] font-black uppercase tracking-wider rounded-lg border transition-all",
-                    location === loc 
-                      ? "bg-natural-accent border-natural-accent text-white" 
-                      : "bg-white border-zinc-200 text-zinc-500 hover:border-zinc-300 hover:text-zinc-700"
-                  )}
-                >
-                  {loc}
-                </button>
-              ))}
-            </div>
+            {presetLocations && presetLocations.length > 0 && (
+              <div className="flex flex-wrap gap-1 bg-zinc-50 p-1.5 rounded-xl border border-zinc-100 max-h-24 overflow-y-auto">
+                {presetLocations.map((loc) => (
+                  <button
+                    key={loc}
+                    type="button"
+                    onClick={() => setLocation(loc)}
+                    className={cn(
+                      "px-2.5 py-1 text-[8px] font-black uppercase tracking-wider rounded-lg border transition-all",
+                      location === loc 
+                        ? "bg-natural-accent border-natural-accent text-white" 
+                        : "bg-white border-zinc-200 text-zinc-500 hover:border-zinc-300 hover:text-zinc-700"
+                    )}
+                  >
+                    {loc}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">
