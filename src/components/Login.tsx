@@ -34,7 +34,7 @@ export default function Login({ onLogin }: LoginProps) {
           </div>
           <div className="space-y-1.5">
             <h1 className="text-5xl font-black text-natural-text tracking-tighter leading-none">
-              VIKRAM <span className="text-natural-accent font-light">STOCK</span>
+              CHPL <span className="text-natural-accent font-light">BOTTLE</span>
             </h1>
             <p className="text-natural-muted font-black uppercase tracking-[0.3em] text-[9px]">
               Inventory Control Terminal

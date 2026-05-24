@@ -8,7 +8,6 @@ import Login from './components/Login';
 import InventoryForm from './components/InventoryForm';
 import HistoryList from './components/HistoryList';
 import { Product, HistoryEntry, ApiResponse, PendingSync } from './types';
-import { playScanSound, triggerVibrate } from './lib/utils';
 
 const RAW_API_URL = import.meta.env.VITE_SHEETS_API_URL;
 const API_URL = RAW_API_URL?.trim();
@@ -28,7 +27,7 @@ const PRESET_LOCATIONS = [
 
 export default function App() {
   const [user, setUser] = useState<string | null>(localStorage.getItem('inventory_user'));
-  const [scannedProduct, setScannedProduct] = useState<Product | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>(() => {
     const saved = localStorage.getItem('inventory_history');
     return saved ? JSON.parse(saved) : [];
@@ -50,12 +49,6 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState(0);
-  const [quickScanMode, setQuickScanMode] = useState(() => {
-    return localStorage.getItem('quick_scan_mode') === 'true';
-  });
-  const [quickScanType, setQuickScanType] = useState<'IN' | 'OUT' | 'AUDIT'>(() => {
-    return (localStorage.getItem('quick_scan_type') as 'IN' | 'OUT' | 'AUDIT') || 'IN';
-  });
 
   const [selectedLocation, setSelectedLocation] = useState<string>(() => {
     return localStorage.getItem('inventory_location') || 'A01';
@@ -69,10 +62,8 @@ export default function App() {
   const [itemDropdownOpen, setItemDropdownOpen] = useState(false);
 
   useEffect(() => {
-    localStorage.setItem('quick_scan_mode', String(quickScanMode));
-    localStorage.setItem('quick_scan_type', quickScanType);
     localStorage.setItem('inventory_location', selectedLocation);
-  }, [quickScanMode, quickScanType, selectedLocation]);
+  }, [selectedLocation]);
   const [pendingSyncs, setPendingSyncs] = useState<PendingSync[]>(() => {
     const saved = localStorage.getItem('pending_inventory_syncs');
     return saved ? JSON.parse(saved) : [];
@@ -86,7 +77,7 @@ export default function App() {
     
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout for fast UI response
+      const timeoutId = setTimeout(() => controller.abort(), 15000); // Robust 15s timeout for low-bandwidth networks
 
       const res = await fetch(`${apiUrl}?action=get_history&username=${encodeURIComponent(username)}`, {
         mode: 'cors',
@@ -121,7 +112,7 @@ export default function App() {
     
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000); // 4s timeout for catalog search
+      const timeoutId = setTimeout(() => controller.abort(), 15000); // Robust 15s timeout for catalog search
 
       const res = await fetch(`${apiUrl}?action=get_products`, {
         mode: 'cors',
@@ -199,9 +190,9 @@ export default function App() {
       
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout per item
+        const timeoutId = setTimeout(() => controller.abort(), 15000); // Robust 15s timeout per item
 
-        const res = await fetch(apiUrl, {
+        const fetchPromise = fetch(apiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain' },
           body: JSON.stringify({
@@ -210,6 +201,10 @@ export default function App() {
           }),
           signal: controller.signal
         });
+
+        // Enforce a minimum 1.5 seconds process duration for clean UI transition and feedback
+        const delayPromise = new Promise(resolve => setTimeout(resolve, 1500));
+        const [res] = await Promise.all([fetchPromise, delayPromise]);
 
         clearTimeout(timeoutId);
 
@@ -275,9 +270,9 @@ export default function App() {
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      const timeoutId = setTimeout(() => controller.abort(), 20000); // Robust 20s timeout for force retry
 
-      const res = await fetch(apiUrl, {
+      const fetchPromise = fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({
@@ -286,6 +281,10 @@ export default function App() {
         }),
         signal: controller.signal
       });
+
+      // Enforce a minimum 1.5 seconds process duration for clean UI transition and feedback
+      const delayPromise = new Promise(resolve => setTimeout(resolve, 1500));
+      const [res] = await Promise.all([fetchPromise, delayPromise]);
 
       clearTimeout(timeoutId);
 
@@ -375,7 +374,7 @@ export default function App() {
   };
 
   const handleSubmitEntry = async (quantity: number, type: 'IN' | 'OUT' | 'AUDIT' = 'IN', remarks?: string, productToSubmit?: Product, autoResume?: boolean, location?: string) => {
-    const product = productToSubmit || scannedProduct;
+    const product = productToSubmit || selectedProduct;
     if (!product || !user || !apiUrl) return;
 
     setIsSubmitting(true);
@@ -412,18 +411,18 @@ export default function App() {
       };
       setPendingSyncs(prev => [...prev, newSync]);
       toast.success('Saved locally (Offline)', { icon: '💾' });
-      if (!productToSubmit) setScannedProduct(null);
+      if (!productToSubmit) setSelectedProduct(null);
       setIsSubmitting(false);
       return;
     }
 
-    const toastId = quickScanMode ? undefined : toast.loading('Logging...');
+    const toastId = toast.loading('Logging...');
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500); // Fast 3.5s timeout for low bandwidth fallback
+      const timeoutId = setTimeout(() => controller.abort(), 15000); // Robust 15s timeout to prevent premature aborts
 
-      const res = await fetch(apiUrl, {
+      const fetchPromise = fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({
@@ -432,6 +431,10 @@ export default function App() {
         }),
         signal: controller.signal
       });
+
+      // Enforce a minimum 1.5 seconds process duration for clean UI transition and feedback
+      const delayPromise = new Promise(resolve => setTimeout(resolve, 1500));
+      const [res] = await Promise.all([fetchPromise, delayPromise]);
 
       clearTimeout(timeoutId);
 
@@ -444,7 +447,7 @@ export default function App() {
           duration: 2000,
           icon: '✅'
         });
-        if (!productToSubmit) setScannedProduct(null);
+        if (!productToSubmit) setSelectedProduct(null);
         fetchHistory(user).catch(() => {});
       } else {
         // Rollback optimistic update if server explicitly returned false
@@ -464,7 +467,7 @@ export default function App() {
       };
       setPendingSyncs(prev => [...prev, newSync]);
       toast.success('Saved locally (Low Signal)', { id: toastId, icon: '💾' });
-      if (!productToSubmit) setScannedProduct(null);
+      if (!productToSubmit) setSelectedProduct(null);
     } finally {
       setIsSubmitting(false);
     }
@@ -529,9 +532,9 @@ export default function App() {
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500); // 3.5s timeout for low bandwidth
+      const timeoutId = setTimeout(() => controller.abort(), 15000); // Robust 15s timeout to prevent premature aborts
 
-      const res = await fetch(apiUrl, {
+      const fetchPromise = fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({
@@ -540,6 +543,10 @@ export default function App() {
         }),
         signal: controller.signal
       });
+
+      // Enforce a minimum 1.5 seconds process duration for clean UI transition and feedback
+      const delayPromise = new Promise(resolve => setTimeout(resolve, 1500));
+      const [res] = await Promise.all([fetchPromise, delayPromise]);
 
       clearTimeout(timeoutId);
 
@@ -597,7 +604,7 @@ export default function App() {
           <div className="space-y-2">
             <h1 className="text-3xl font-black text-natural-text tracking-tight">Configuration</h1>
             <p className="text-sm text-natural-muted font-medium px-4">
-              Connect this app to your Google Sheet to start scanning.
+              Connect this app to your Google Sheet to start stock-taking.
             </p>
           </div>
           
@@ -649,22 +656,33 @@ export default function App() {
       <Toaster position="top-center" />
       
       {/* Header */}
-      <header className="sticky top-0 z-40 bg-natural-screen/80 backdrop-blur-lg border-b border-natural-border px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-natural-accent rounded-xl shadow-sm">
-            <PackageSearch className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5 leading-none">
-              <h1 className="font-bold text-natural-text tracking-tight">VIKRAM SCAN</h1>
-              {!isOnline && <WifiOff className="w-3 h-3 text-red-500" />}
-              {isOnline && <Wifi className="w-3 h-3 text-emerald-500 opacity-50" />}
+      <header className="sticky top-0 z-40 bg-natural-screen/80 backdrop-blur-lg border-b border-natural-border px-4 py-3 sm:px-6 sm:py-4 flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+        <div className="flex items-center justify-between w-full sm:w-auto">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-natural-accent rounded-xl shadow-sm">
+              <PackageSearch className="w-5 h-5 text-white" />
             </div>
-            <span className="text-[11px] text-natural-muted font-bold uppercase tracking-widest leading-none">VIKRAM SCAN PRO</span>
+            <div>
+              <div className="flex items-center gap-1.5 leading-none">
+                <h1 className="font-bold text-natural-text tracking-tight">CHPL BOTTLE</h1>
+                {!isOnline && <WifiOff className="w-3 h-3 text-red-500" />}
+                {isOnline && <Wifi className="w-3 h-3 text-emerald-500 opacity-50" />}
+              </div>
+              <span className="text-[11px] text-natural-muted font-bold uppercase tracking-widest leading-none">CHPL BOTTLE PRO</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 sm:hidden">
+            <button 
+              onClick={handleLogout}
+              className="p-2 hover:bg-natural-border rounded-full text-natural-muted transition-colors"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
           </div>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="text-right hidden sm:block">
+
+        <div className="hidden sm:flex items-center gap-4">
+          <div className="text-right">
             <div className="text-[10px] text-natural-muted font-bold uppercase tracking-wider">Operator</div>
             <div className="text-sm font-bold text-natural-text">{user}</div>
           </div>
@@ -866,67 +884,7 @@ export default function App() {
             )}
           </motion.div>
         )}
-        {/* Quick Log Toolbar */}
-        <div className="bg-white border text-natural-text border-natural-border p-5 rounded-[2rem] shadow-md space-y-4 animate-in fade-in duration-300">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-black text-natural-muted uppercase tracking-[0.2em]">
-                Logging Settings
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button 
-                onClick={() => setQuickScanMode(!quickScanMode)}
-                className={cn(
-                  "flex items-center gap-2.5 px-4 py-2 rounded-full border transition-all active:scale-95",
-                  quickScanMode 
-                    ? "bg-natural-accent border-natural-accent text-white shadow-lg shadow-natural-accent/20" 
-                    : "bg-white border-natural-border text-natural-muted hover:border-natural-accent"
-                )}
-              >
-                <div className={cn(
-                  "w-3.5 h-3.5 rounded-full flex items-center justify-center border",
-                  quickScanMode ? "bg-white border-white" : "border-natural-muted"
-                )}>
-                  {quickScanMode && <Check className="w-2.5 h-2.5 text-natural-accent" />}
-                </div>
-                <span className="text-[10px] font-black uppercase tracking-[0.1em]">Quick Mode</span>
-              </button>
 
-              {quickScanMode && (
-                <div className="flex bg-white rounded-full border border-natural-border p-1 shadow-sm">
-                  <button 
-                    onClick={() => setQuickScanType('IN')}
-                    className={cn(
-                      "px-3 py-1 text-[8px] font-black uppercase rounded-full transition-all",
-                      quickScanType === 'IN' ? "bg-emerald-500 text-white" : "text-natural-muted hover:text-emerald-600"
-                    )}
-                  >
-                    Put
-                  </button>
-                  <button 
-                    onClick={() => setQuickScanType('OUT')}
-                    className={cn(
-                      "px-3 py-1 text-[8px] font-black uppercase rounded-full transition-all",
-                      quickScanType === 'OUT' ? "bg-red-500 text-white" : "text-natural-muted hover:text-red-600"
-                    )}
-                  >
-                    Take
-                  </button>
-                  <button 
-                    onClick={() => setQuickScanType('AUDIT')}
-                    className={cn(
-                      "px-3 py-1 text-[8px] font-black uppercase rounded-full transition-all",
-                      quickScanType === 'AUDIT' ? "bg-blue-500 text-white" : "text-natural-muted hover:text-blue-600"
-                    )}
-                  >
-                    Audit
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
 
         {/* Product Catalog Quick-Selector Dropdown */}
         <motion.div
@@ -1042,11 +1000,7 @@ export default function App() {
                           key={prod.barcode}
                           type="button"
                           onClick={() => {
-                            if (quickScanMode) {
-                              handleSubmitEntry(1, quickScanType, undefined, prod);
-                            } else {
-                              setScannedProduct(prod);
-                            }
+                            setSelectedProduct(prod);
                             setItemDropdownOpen(false);
                             setItemSearch('');
                           }}
@@ -1075,16 +1029,16 @@ export default function App() {
         <HistoryList entries={history} onEditLast={handleEditLast} />
       </main>
 
-      {/* Entry Form Modal (Scanning) */}
+      {/* Entry Form Modal */}
       <AnimatePresence>
-        {scannedProduct && (
+        {selectedProduct && (
           <InventoryForm 
-            product={scannedProduct} 
+            product={selectedProduct} 
             isSubmitting={isSubmitting}
             initialLocation={selectedLocation}
             presetLocations={PRESET_LOCATIONS}
             onSubmit={(qty, type, remarks, location) => handleSubmitEntry(qty, type, remarks, undefined, false, location)}
-            onCancel={() => setScannedProduct(null)}
+            onCancel={() => setSelectedProduct(null)}
           />
         )}
       </AnimatePresence>
