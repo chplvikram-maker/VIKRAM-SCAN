@@ -29,8 +29,15 @@ const PRESET_LOCATIONS = [
 export default function App() {
   const [user, setUser] = useState<string | null>(localStorage.getItem('inventory_user'));
   const [scannedProduct, setScannedProduct] = useState<Product | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>(() => {
+    const saved = localStorage.getItem('inventory_history');
+    return saved ? JSON.parse(saved) : [];
+  });
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem('inventory_history', JSON.stringify(history));
+  }, [history]);
   const [isFetching, setIsFetching] = useState(false);
 
   const [apiUrl, setApiUrl] = useState<string>(() => {
@@ -78,10 +85,16 @@ export default function App() {
     if (!apiUrl) return;
     
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000); // 5s timeout for fast UI response
+
       const res = await fetch(`${apiUrl}?action=get_history&username=${encodeURIComponent(username)}`, {
         mode: 'cors',
-        cache: 'no-cache'
+        cache: 'no-cache',
+        signal: controller.signal
       });
+      
+      clearTimeout(timeoutId);
       
       if (!res.ok) {
         throw new Error(`Server Error: ${res.status} ${res.statusText}`);
@@ -96,7 +109,9 @@ export default function App() {
       }
     } catch (e) {
       console.error('History fetch failed:', e);
-      const msg = e instanceof Error ? e.message : 'Unknown connection error';
+      const msg = e instanceof Error 
+        ? (e.name === 'AbortError' ? 'Connection Timeout' : e.message)
+        : 'Unknown connection error';
       toast.error(`History Fetch Failed: ${msg}`, { id: 'fetch-error' });
     }
   }, [apiUrl]);
@@ -105,10 +120,16 @@ export default function App() {
     if (!apiUrl) return;
     
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000); // 4s timeout for catalog search
+
       const res = await fetch(`${apiUrl}?action=get_products`, {
         mode: 'cors',
-        cache: 'no-cache'
+        cache: 'no-cache',
+        signal: controller.signal
       });
+      
+      clearTimeout(timeoutId);
       
       if (!res.ok) {
         throw new Error(`Server Error: ${res.status}`);
@@ -119,10 +140,14 @@ export default function App() {
         setProducts(data.products);
         localStorage.setItem('master_products', JSON.stringify(data.products));
       } else {
-        console.warn('get_products returned success=false:', data.error);
+        throw new Error(data.error || 'Server rejected catalog query');
       }
     } catch (e) {
-      console.warn('Products fetch failed (retained local cache/fallback):', e);
+      console.warn('Products fetch failed:', e);
+      const errorMsg = e instanceof Error 
+        ? (e.name === 'AbortError' ? 'Connection Timeout' : e.message)
+        : 'Unknown connection error';
+      throw new Error(errorMsg);
     }
   }, [apiUrl]);
 
@@ -290,12 +315,35 @@ export default function App() {
     }
   };
 
-  // Auto-sync when coming back online
+  // Auto-sync, reconnect handling, and periodic background upload
   useEffect(() => {
-    if (isOnline && pendingSyncs.length > 0) {
+    if (!isOnline) return;
+
+    // Reset attempts and failed status when transitioning back online so they auto-upload
+    setPendingSyncs(prev => {
+      const needsReset = prev.some(s => s.status === 'failed' || (s.attempts || 0) > 0);
+      if (!needsReset) return prev;
+      return prev.map(s => ({ ...s, status: 'pending', attempts: 0 }));
+    });
+
+    if (pendingSyncs.length > 0) {
       syncOfflineData();
     }
-  }, [isOnline, pendingSyncs.length, syncOfflineData]);
+  }, [isOnline, syncOfflineData]);
+
+  // Periodic backup auto-sync timer (every 15 seconds if online and queues are pending)
+  useEffect(() => {
+    if (!isOnline || pendingSyncs.length === 0 || isSyncing) return;
+
+    const hasItemsToSync = pendingSyncs.some(s => s.status !== 'syncing' && (s.attempts || 0) < 10);
+    if (!hasItemsToSync) return;
+
+    const interval = setInterval(() => {
+      syncOfflineData();
+    }, 15000);
+
+    return () => clearInterval(interval);
+  }, [isOnline, pendingSyncs, isSyncing, syncOfflineData]);
 
   const handleSaveApiUrl = (url: string) => {
     const cleanUrl = url.trim();
@@ -310,8 +358,8 @@ export default function App() {
 
   useEffect(() => {
     if (user && apiUrl) {
-      fetchHistory(user);
-      fetchProducts();
+      fetchHistory(user).catch(() => {});
+      fetchProducts().catch(() => {});
     }
   }, [user, apiUrl, fetchHistory, fetchProducts]);
 
@@ -363,7 +411,7 @@ export default function App() {
         attempts: 0
       };
       setPendingSyncs(prev => [...prev, newSync]);
-      toast.success('Queued offline.', { icon: '💾' });
+      toast.success('Saved locally (Offline)', { icon: '💾' });
       if (!productToSubmit) setScannedProduct(null);
       setIsSubmitting(false);
       return;
@@ -372,14 +420,20 @@ export default function App() {
     const toastId = quickScanMode ? undefined : toast.loading('Logging...');
 
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500); // Fast 3.5s timeout for low bandwidth fallback
+
       const res = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({
           action: 'submit_entry',
           ...entryData
-        })
+        }),
+        signal: controller.signal
       });
+
+      clearTimeout(timeoutId);
 
       if (!res.ok) throw new Error(`Server Error: ${res.status}`);
 
@@ -391,15 +445,15 @@ export default function App() {
           icon: '✅'
         });
         if (!productToSubmit) setScannedProduct(null);
-        fetchHistory(user);
+        fetchHistory(user).catch(() => {});
       } else {
-        // Rollback optimistic update
+        // Rollback optimistic update if server explicitly returned false
         setHistory(prev => prev.filter(e => e.id !== tempId));
         toast.error(`Error: ${data.error}`, { id: toastId });
       }
     } catch (e) {
-      console.error('Submission failed:', e);
-      // Keep optimistic entry as we fallback to local sync
+      console.warn('Submission network timeout or error, falling back to local queue:', e);
+      // Keep optimistic entry & queue for auto-sync
       const newSync: PendingSync = {
         id: crypto.randomUUID(),
         action: 'submit_entry',
@@ -409,7 +463,7 @@ export default function App() {
         attempts: 0
       };
       setPendingSyncs(prev => [...prev, newSync]);
-      toast.success('Local save fallback.', { id: toastId });
+      toast.success('Saved locally (Low Signal)', { id: toastId, icon: '💾' });
       if (!productToSubmit) setScannedProduct(null);
     } finally {
       setIsSubmitting(false);
@@ -452,32 +506,53 @@ export default function App() {
         attempts: 0
       };
       setPendingSyncs(prev => [...prev, newSync]);
-      toast.success('Edit queued offline!', { id: toastId });
+
+      // Optimistic update for edit in local history state
+      setHistory(prev => {
+        if (prev.length === 0) return prev;
+        const updated = [...prev];
+        updated[0] = {
+          ...updated[0],
+          quantity,
+          type,
+          remarks,
+          location: location !== undefined ? location : (updated[0].location || selectedLocation)
+        };
+        return updated;
+      });
+
+      toast.success('Edit saved offline!', { id: toastId, icon: '💾' });
       setEditingEntry(null);
       setIsSubmitting(false);
       return;
     }
 
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500); // 3.5s timeout for low bandwidth
+
       const res = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({
           action: 'update_last_entry',
           ...updateData
-        })
+        }),
+        signal: controller.signal
       });
+
+      clearTimeout(timeoutId);
 
       const data = await res.json();
       if (data.success) {
         toast.success('Entry updated successfully!', { id: toastId });
         setEditingEntry(null);
-        fetchHistory(user);
+        fetchHistory(user).catch(() => {});
       } else {
         toast.error(data.error || 'Update failed', { id: toastId });
       }
     } catch (e) {
-      console.error('Update failed:', e);
+      console.warn('Update failed or timed out, caching to sync queue:', e);
       const newSync: PendingSync = {
         id: crypto.randomUUID(),
         action: 'update_last_entry',
@@ -487,7 +562,22 @@ export default function App() {
         attempts: 0
       };
       setPendingSyncs(prev => [...prev, newSync]);
-      toast.success('Network issue. Edit saved locally.', { id: toastId });
+
+      // Optimistic update for edit in local history state
+      setHistory(prev => {
+        if (prev.length === 0) return prev;
+        const updated = [...prev];
+        updated[0] = {
+          ...updated[0],
+          quantity,
+          type,
+          remarks,
+          location: location !== undefined ? location : (updated[0].location || selectedLocation)
+        };
+        return updated;
+      });
+
+      toast.success('Saved locally (Low Signal)', { id: toastId, icon: '💾' });
       setEditingEntry(null);
     } finally {
       setIsSubmitting(false);
@@ -618,10 +708,14 @@ export default function App() {
           <div className="flex items-center gap-2 pt-1">
             <input
               type="text"
-              placeholder="ENTER CUSTOM BIN / RACK ZONE..."
+              placeholder={
+                history.length > 0
+                  ? `LAST: ${history[0].barcode} @ ${history[0].location}`
+                  : "ENTER CUSTOM BIN / RACK ZONE..."
+              }
               value={selectedLocation}
               onChange={(e) => setSelectedLocation(e.target.value)}
-              className="w-full text-[10px] font-bold tracking-wider uppercase p-3 bg-natural-bg border border-natural-border/60 focus:border-natural-accent rounded-xl outline-none placeholder:text-natural-muted/50"
+              className="w-full text-[10px] font-bold tracking-wider uppercase p-3 bg-natural-bg border border-natural-border/60 focus:border-natural-accent rounded-xl outline-none placeholder:text-natural-muted/50 truncate"
             />
           </div>
         </div>
@@ -903,8 +997,12 @@ export default function App() {
                       autoFocus
                       value={itemSearch}
                       onChange={(e) => setItemSearch(e.target.value)}
-                      placeholder="Search name, code, category..."
-                      className="w-full p-3 pl-9 bg-zinc-50 border border-natural-border/70 rounded-xl outline-none focus:border-natural-accent font-bold text-[10px] uppercase tracking-wider text-natural-text placeholder:text-zinc-400"
+                      placeholder={
+                        history.length > 0
+                          ? `LAST ENTRY: ${history[0].name.toUpperCase()} (${history[0].type} ${history[0].quantity})`
+                          : "Search name, code, category..."
+                      }
+                      className="w-full p-3 pl-9 bg-zinc-50 border border-natural-border/70 rounded-xl outline-none focus:border-natural-accent font-bold text-[10px] uppercase tracking-wider text-natural-text placeholder:text-zinc-400 truncate"
                     />
                     <PackageSearch className="w-4 h-4 text-natural-muted absolute left-3 top-1/2 -translate-y-1/2" />
                     {itemSearch && (

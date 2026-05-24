@@ -212,10 +212,14 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-natural-muted group-focus-within:text-natural-accent transition-colors" />
                 <input 
                   type="text"
-                  placeholder="SEARCH ENTRIES..."
+                  placeholder={
+                    entries.length > 0
+                      ? `LAST ENTRY: ${entries[0].name.toUpperCase()} (${entries[0].type} ${entries[0].quantity} ${entries[0].uom || 'PCS'})`
+                      : "SEARCH ENTRIES..."
+                  }
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3.5 bg-white/50 rounded-xl border border-natural-border focus:border-natural-accent outline-none transition-all text-natural-text font-bold text-xs tracking-widest uppercase"
+                  className="w-full pl-10 pr-4 py-3.5 bg-white/50 rounded-xl border border-natural-border focus:border-natural-accent outline-none transition-all text-natural-text font-bold text-xs tracking-widest uppercase truncate"
                 />
               </div>
               <button 
