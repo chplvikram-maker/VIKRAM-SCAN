@@ -1,13 +1,29 @@
-import { useState, useEffect, type FormEvent, type ReactNode } from 'react';
+import { useState, useEffect } from 'react';
 import { Product } from '../types';
-import { Package, Hash, Type, Ruler, CheckCircle2, X, ClipboardCheck, MapPin, Plus, Minus } from 'lucide-react';
-import { motion } from 'motion/react';
+import {
+  X,
+  Plus,
+  Minus,
+  MapPin,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  ClipboardCheck,
+  RotateCcw,
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 import { toast } from 'react-hot-toast';
+import LocationPicker from './LocationPicker';
+import { TEXT as t } from '../lib/i18n';
 
 interface InventoryFormProps {
   product: Product;
-  onSubmit: (quantity: number, type: 'IN' | 'OUT' | 'AUDIT', remarks?: string, location?: string) => void;
+  onSubmit: (
+    quantity: number,
+    type: 'IN' | 'OUT' | 'AUDIT',
+    remarks?: string,
+    location?: string
+  ) => void;
   onCancel: () => void;
   isSubmitting: boolean;
   initialQuantity?: number;
@@ -18,418 +34,353 @@ interface InventoryFormProps {
   presetLocations?: string[];
 }
 
-export default function InventoryForm({ 
-  product, 
-  onSubmit, 
-  onCancel, 
+export default function InventoryForm({
+  product,
+  onSubmit,
+  onCancel,
   isSubmitting,
   initialQuantity,
-  initialType = 'IN',
   initialRemarks = '',
   initialLocation = '',
-  title = "Verify Entry",
-  presetLocations = []
+  title,
+  presetLocations = [],
 }: InventoryFormProps) {
-  const [quantity, setQuantity] = useState<string>(initialQuantity ? String(initialQuantity) : '0');
-  const [type, setType] = useState<'IN' | 'OUT' | 'AUDIT'>(initialType);
-  const [remarks, setRemarks] = useState<string>(initialRemarks);
-  const [location, setLocation] = useState<string>(initialLocation);
-
-  // Box Calculator states
   const defaultPcsPerBox = product.pcsPerBox || 10;
-  const [numBoxes, setNumBoxes] = useState<string>('');
-  const [pcsPerBox, setPcsPerBox] = useState<string>(String(defaultPcsPerBox));
-  const [loosePcs, setLoosePcs] = useState<string>('');
 
-  // Auto-fill box and loose pcs based on initial quantity if present
-  useEffect(() => {
+  const [numBoxes, setNumBoxes] = useState<string>(() => {
     if (initialQuantity && initialQuantity > 0) {
-      const perBox = product.pcsPerBox || 10;
-      const boxes = Math.floor(initialQuantity / perBox);
-      const loose = initialQuantity % perBox;
-      setNumBoxes(boxes > 0 ? String(boxes) : '');
-      setLoosePcs(loose > 0 ? String(loose) : '');
+      const boxes = Math.round(initialQuantity / defaultPcsPerBox);
+      return boxes > 0 ? String(boxes) : '';
     }
-  }, [initialQuantity, product.pcsPerBox]);
+    return '';
+  });
+  const [pcsPerBox, setPcsPerBox] = useState<string>(String(defaultPcsPerBox));
+  const [editingPerBox, setEditingPerBox] = useState(false);
 
-  // Auto focus input on mount
+  const [location, setLocation] = useState<string>(initialLocation);
+  const [showRackPicker, setShowRackPicker] = useState(false);
+  const [remarks, setRemarks] = useState<string>(initialRemarks);
+
+  const boxesNum = Math.max(0, parseInt(numBoxes, 10) || 0);
+  const perBoxNum = Math.max(1, parseInt(pcsPerBox, 10) || defaultPcsPerBox);
+  const totalQty = boxesNum * perBoxNum;
+
+  // Prevent background page scroll while bottom sheet is open
   useEffect(() => {
-    const input = document.getElementById('boxes-input');
-    if (input) {
-      input.focus();
-    }
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
   }, []);
 
-  // Synchronize Box Calculator to standard Qty
-  useEffect(() => {
-    const boxesVal = numBoxes.trim() === '' ? 0 : parseFloat(numBoxes);
-    const multiplierVal = pcsPerBox.trim() === '' ? 0 : parseFloat(pcsPerBox);
-    const looseVal = loosePcs.trim() === '' ? 0 : parseFloat(loosePcs);
-
-    const calculatedQty = (boxesVal * multiplierVal) + looseVal;
-    setQuantity(String(calculatedQty));
-  }, [numBoxes, pcsPerBox, loosePcs]);
-
-  const adjustBoxes = (amount: number) => {
-    const current = numBoxes === '' ? 0 : parseInt(numBoxes, 10);
-    const next = Math.max(0, current + amount);
+  const adjustBoxes = (delta: number) => {
+    const next = Math.max(0, boxesNum + delta);
     setNumBoxes(next === 0 ? '' : String(next));
   };
 
-  const adjustLoose = (amount: number) => {
-    const current = loosePcs === '' ? 0 : parseInt(loosePcs, 10);
-    const next = Math.max(0, current + amount);
-    setLoosePcs(next === 0 ? '' : String(next));
+  const resetAll = () => {
+    setNumBoxes('');
   };
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    
-    if (!quantity || quantity.trim() === '') {
-      toast.error('Please enter a quantity');
+  const handleAction = (actionType: 'IN' | 'OUT' | 'AUDIT') => {
+    if (isSubmitting) return;
+    if (totalQty <= 0) {
+      toast.error(t.errZeroQty);
       return;
     }
-
-    const val = parseFloat(quantity);
-    
-    if (isNaN(val) || val <= 0) {
-      toast.error('Quantity must be a positive number');
+    const cleanLoc = location.trim().toUpperCase();
+    if (!cleanLoc) {
+      toast.error(t.errNoPlace);
+      setShowRackPicker(true);
       return;
     }
-
-    onSubmit(val, type, remarks, location);
+    onSubmit(totalQty, actionType, remarks.trim(), cleanLoc);
   };
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 20 }}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-natural-accent/30 backdrop-blur-sm"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onCancel();
+      }}
     >
-      <div className="w-full max-w-md bg-natural-screen rounded-[32px] p-6 shadow-2xl border border-natural-border/80 max-h-[92vh] overflow-y-auto">
-        <div className="flex justify-between items-center mb-5">
-          <h2 className="text-xl font-black text-natural-text uppercase tracking-tight">{title}</h2>
-          <button 
-            onClick={onCancel}
-            className="p-1.5 hover:bg-natural-bg rounded-full transition-colors animate-fade-in"
-          >
-            <X className="w-5 h-5 text-natural-muted" />
-          </button>
-        </div>
-
-        <div className="space-y-2.5 mb-5">
-          <DetailRow icon={<Hash />} label="Barcode" value={product.barcode} />
-          <DetailRow icon={<Package />} label="Product Name" value={product.name} />
-          <div className="grid grid-cols-3 gap-2">
-            <DetailRow icon={<Type />} label="Category" value={product.category} />
-            <DetailRow icon={<Ruler />} label="Unit" value={product.uom} />
-            <DetailRow icon={<Hash />} label="Pcs/Box" value={product.pcsPerBox ? String(product.pcsPerBox) : '10'} />
+      <motion.div
+        initial={{ y: '100%' }}
+        animate={{ y: 0 }}
+        exit={{ y: '100%' }}
+        transition={{ type: 'spring', damping: 32, stiffness: 320 }}
+        className="w-full max-w-md bg-natural-screen rounded-t-3xl border-t border-x border-natural-border max-h-[92dvh] flex flex-col overflow-hidden pb-safe"
+      >
+        {/* Drag Handle & Header */}
+        <div className="px-4 pt-2.5 pb-3 border-b border-natural-border bg-white shrink-0">
+          <div className="w-10 h-1 rounded-full bg-natural-border mx-auto mb-2.5" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-natural-muted">
+                {title || t.formNewTitle}
+              </div>
+              <h2 className="text-lg font-extrabold text-natural-text leading-snug break-words mt-0.5">
+                {product.name}
+              </h2>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-natural-muted font-mono">
+                <span>{product.barcode}</span>
+                {product.category && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-sans">{product.category}</span>
+                  </>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCancel}
+              aria-label="Close"
+              disabled={isSubmitting}
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-natural-bg text-natural-text flex items-center justify-center shrink-0 active:scale-95"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
         </div>
 
-        <form className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="block text-[10px] font-black text-natural-muted uppercase tracking-[0.25em] ml-2">
-              Calculated Total Pieces
-            </label>
-            <div className={cn(
-              "w-full p-6 bg-white rounded-[2rem] border-2 text-center transition-all flex flex-col items-center justify-center shadow-md",
-              type === 'IN' ? "border-emerald-500/30 text-emerald-600 bg-emerald-50/20" : 
-              type === 'OUT' ? "border-red-500/30 text-red-600 bg-red-50/20" :
-              "border-blue-500/30 text-blue-600 bg-blue-50/20"
-            )}>
-              <div className="font-black tracking-tight leading-none text-5xl">
-                {quantity || '0'}<span className="text-xl ml-1 font-bold uppercase text-zinc-400">{product.uom}</span>
-              </div>
-              <div className="text-[9px] font-black uppercase text-zinc-400 tracking-[0.15em] mt-2 flex items-center gap-1.5">
-                <span>(</span>
-                <span className="text-zinc-600 font-bold">{numBoxes || '0'} Box</span>
-                <span>×</span>
-                <span className="text-zinc-600 font-bold">{pcsPerBox || defaultPcsPerBox} Pcs/Box</span>
-                <span>)</span>
-                <span>+</span>
-                <span className="text-zinc-600 font-bold">{loosePcs || '0'} Loose Pcs</span>
-              </div>
+        {/* Scrollable Body */}
+        <form
+          onSubmit={(e) => e.preventDefault()}
+          className="flex-1 overflow-y-auto px-4 py-4 space-y-4"
+        >
+          {/* Total Pieces Summary Box */}
+          <div className="bg-white border border-natural-border rounded-2xl p-4 text-center space-y-1">
+            <div className="text-xs font-semibold text-natural-muted">
+              {t.formTotalLabel}
             </div>
-          </div>
-
-          {/* Box Multiplier Calculator Panel */}
-          <div className="bg-white/60 border border-natural-border p-4.5 rounded-[2rem] space-y-4 shadow-sm">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-black text-natural-muted uppercase tracking-[0.2em] flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-natural-accent animate-pulse" />
-                Box Input Controller
-              </span>
-              <span className="text-[9px] font-black text-natural-accent bg-natural-accent/10 px-2 py-0.5 rounded-md uppercase tracking-wider">
-                Active Mode
+            <div className="font-mono text-5xl font-bold text-natural-text tracking-tight leading-none tabular-nums">
+              {totalQty.toLocaleString()}
+              <span className="font-sans text-lg font-bold text-natural-muted ml-2">
+                {product.uom}
               </span>
             </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              {/* Box count adjuster */}
-              <div className="space-y-1">
-                <label className="block text-[10px] font-black text-zinc-500 uppercase tracking-wide text-center">
-                  Boxes
-                </label>
-                <div className="flex items-center bg-zinc-50 border border-zinc-200 focus-within:border-natural-accent rounded-xl p-1 shadow-inner transition-colors">
-                  <button
-                    type="button"
-                    onClick={() => adjustBoxes(-1)}
-                    className="p-1 text-zinc-500 hover:text-black hover:bg-zinc-200/50 rounded-lg transition-colors active:scale-95"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <input
-                    id="boxes-input"
-                    type="number"
-                    inputMode="numeric"
-                    placeholder="0"
-                    value={numBoxes}
-                    onChange={(e) => setNumBoxes(e.target.value)}
-                    className="w-full text-center font-black text-sm bg-transparent outline-none p-0.5"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => adjustBoxes(1)}
-                    className="p-1 text-zinc-500 hover:text-black hover:bg-zinc-200/50 rounded-lg transition-colors active:scale-95"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Pcs/Box static multiplier definition */}
-              <div className="space-y-1">
-                <label className="block text-[10px] font-black text-zinc-500 uppercase tracking-wide text-center">
-                  Pcs/Box
-                </label>
-                <div className="flex items-center bg-zinc-50/50 border border-zinc-100 rounded-xl p-1.5 justify-center">
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    placeholder={String(defaultPcsPerBox)}
-                    value={pcsPerBox}
-                    onChange={(e) => setPcsPerBox(e.target.value)}
-                    className="w-full text-center font-black text-sm bg-transparent outline-none text-natural-accent"
-                  />
-                </div>
-              </div>
-
-              {/* Loose standard count level */}
-              <div className="space-y-1">
-                <label className="block text-[10px] font-black text-zinc-500 uppercase tracking-wide text-center">
-                  Loose Pcs
-                </label>
-                <div className="flex items-center bg-zinc-50 border border-zinc-200 focus-within:border-natural-accent rounded-xl p-1 shadow-inner transition-colors">
-                  <button
-                    type="button"
-                    onClick={() => adjustLoose(-1)}
-                    className="p-1 text-zinc-500 hover:text-black hover:bg-zinc-200/50 rounded-lg transition-colors active:scale-95"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    placeholder="0"
-                    value={loosePcs}
-                    onChange={(e) => setLoosePcs(e.target.value)}
-                    className="w-full text-center font-black text-sm bg-transparent outline-none p-0.5"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => adjustLoose(1)}
-                    className="p-1 text-zinc-500 hover:text-black hover:bg-zinc-200/50 rounded-lg transition-colors active:scale-95"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+            <div className="text-xs text-natural-muted pt-1 font-mono">
+              {boxesNum} box × {perBoxNum} {product.uom}/box
             </div>
-
-            {/* Quick Box Adjust Preset Shortcuts */}
-            <div className="space-y-2 pt-2 border-t border-zinc-100">
-              <div className="text-[9px] font-black text-zinc-400 uppercase tracking-widest pl-1">
-                Quick Box Increments
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {[24, 12, 6, 10].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => adjustBoxes(amt)}
-                    className="py-1.5 px-2 bg-zinc-50 hover:bg-zinc-100 hover:border-zinc-300 active:scale-95 border border-zinc-200 rounded-lg text-[10px] font-black text-zinc-600 transition-all flex items-center justify-center gap-0.5 leading-none"
-                  >
-                    +{amt} {amt === 1 ? 'Box' : 'Boxes'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Quick Loose Pcs Adjust Preset Shortcuts */}
-            <div className="space-y-2">
-              <div className="text-[9px] font-black text-zinc-400 uppercase tracking-widest pl-1">
-                Quick Loose Increments
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {[1, 5, 10, 25].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => adjustLoose(amt)}
-                    className="py-1.5 px-2 bg-zinc-50 hover:bg-zinc-100 hover:border-zinc-300 active:scale-95 border border-zinc-200 rounded-lg text-[10px] font-black text-zinc-600 transition-all flex items-center justify-center gap-0.5 leading-none"
-                  >
-                    +{amt} Pcs
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label htmlFor="location-input" className="block text-[10px] font-black text-natural-muted uppercase tracking-[0.2em] ml-2">
-              Storage/Bin Location
-            </label>
-            <div className="relative">
-              <input
-                id="location-input"
-                type="text"
-                required
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="Specify warehouse location..."
-                className="w-full p-4 pl-12 bg-white rounded-2xl border-2 border-natural-border outline-none focus:border-natural-accent font-bold text-xs shadow-inner transition-all hover:border-natural-muted/30"
-              />
-              <MapPin className="w-4 h-4 text-natural-muted absolute left-4 top-1/2 -translate-y-1/2" />
-            </div>
-            
-            {presetLocations && presetLocations.length > 0 && (
-              <div className="flex flex-wrap gap-1 bg-zinc-50 p-1.5 rounded-xl border border-zinc-100 max-h-24 overflow-y-auto">
-                {presetLocations.map((loc) => (
-                  <button
-                    key={loc}
-                    type="button"
-                    onClick={() => setLocation(loc)}
-                    className={cn(
-                      "px-2.5 py-1 text-[8px] font-black uppercase tracking-wider rounded-lg border transition-all",
-                      location === loc 
-                        ? "bg-natural-accent border-natural-accent text-white" 
-                        : "bg-white border-zinc-200 text-zinc-500 hover:border-zinc-300 hover:text-zinc-700"
-                    )}
-                  >
-                    {loc}
-                  </button>
-                ))}
-              </div>
+            {totalQty > 0 && (
+              <button
+                type="button"
+                onClick={resetAll}
+                className="inline-flex items-center gap-1 mt-1.5 text-xs font-bold text-red-700 px-3 py-1.5 rounded-lg bg-red-50 active:bg-red-100"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {t.formResetZero}
+              </button>
             )}
           </div>
 
-          <div className="space-y-2">
-            <label htmlFor="remarks-input" className="block text-[10px] font-black text-natural-muted uppercase tracking-[0.2em] ml-2">
-              Remarks (Optional)
+          {/* Full Boxes Counter */}
+          <div className="bg-white border border-natural-border rounded-2xl p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="boxes-input"
+                className="text-sm font-bold text-natural-text"
+              >
+                {t.formBoxes}
+              </label>
+
+              {/* Inline Per Box Control */}
+              <div className="flex items-center gap-1.5">
+                {editingPerBox ? (
+                  <>
+                    <span className="text-xs text-natural-muted font-semibold">
+                      {t.formPerBox}:
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      value={pcsPerBox}
+                      onChange={(e) => setPcsPerBox(e.target.value)}
+                      className="w-16 h-9 rounded-lg border border-natural-accent bg-natural-screen text-center font-mono text-sm font-bold outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setEditingPerBox(false)}
+                      className="h-9 px-2.5 rounded-lg bg-natural-accent text-white text-xs font-bold"
+                    >
+                      {t.formDonePerBox}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setEditingPerBox(true)}
+                    className="h-8 px-2.5 rounded-lg bg-natural-bg text-xs font-semibold text-natural-text"
+                  >
+                    {perBoxNum} {product.uom}/Box · {t.formChangePerBox}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => adjustBoxes(-1)}
+                aria-label="Subtract 1 box"
+                className="min-w-[56px] min-h-[56px] rounded-2xl bg-natural-bg active:bg-natural-border text-natural-text flex items-center justify-center shrink-0 active:scale-95"
+              >
+                <Minus className="w-6 h-6" />
+              </button>
+              <input
+                id="boxes-input"
+                type="number"
+                inputMode="numeric"
+                placeholder="0"
+                value={numBoxes}
+                onChange={(e) => setNumBoxes(e.target.value)}
+                className="flex-1 min-h-[56px] rounded-2xl border border-natural-border bg-natural-screen focus:border-natural-accent text-center font-mono text-2xl font-bold text-natural-text outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => adjustBoxes(1)}
+                aria-label="Add 1 box"
+                className="min-w-[56px] min-h-[56px] rounded-2xl bg-natural-accent active:opacity-90 text-white flex items-center justify-center shrink-0 active:scale-95"
+              >
+                <Plus className="w-6 h-6" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2">
+              {[1, 5, 10, 20].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => adjustBoxes(amt)}
+                  className="min-h-[44px] rounded-xl bg-natural-screen border border-natural-border active:bg-natural-bg font-mono text-sm font-bold text-natural-text active:scale-95"
+                >
+                  +{amt}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Rack Location Selector */}
+          <div className="bg-white border border-natural-border rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <MapPin className="w-4 h-4 text-natural-accent shrink-0" />
+                <span className="text-sm font-bold text-natural-text">
+                  {t.formPlaceLabel}:
+                </span>
+                <span className="font-mono text-base font-bold text-natural-accent truncate">
+                  {location || t.unassigned}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRackPicker((v) => !v)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-natural-bg text-xs font-bold text-natural-text shrink-0"
+              >
+                {showRackPicker ? t.step1Close : t.step1Change}
+              </button>
+            </div>
+
+            <AnimatePresence initial={false}>
+              {showRackPicker && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.14 }}
+                  className="pt-2 border-t border-natural-border/70"
+                >
+                  <LocationPicker
+                    value={location}
+                    onChange={setLocation}
+                    onSelect={() => setShowRackPicker(false)}
+                    presetLocations={presetLocations}
+                    compact
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Optional Note */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="remarks-input"
+              className="block text-sm font-bold text-natural-text px-1"
+            >
+              {t.formNoteLabel}
             </label>
-            <textarea
+            <input
               id="remarks-input"
+              type="text"
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
-              placeholder="Add notes..."
-              rows={2}
-              className="w-full p-4 bg-white rounded-2xl border-2 border-natural-border outline-none focus:border-natural-accent transition-all text-sm font-medium resize-none"
+              placeholder={t.formNotePlaceholder}
+              className="w-full min-h-[50px] px-4 bg-white border border-natural-border focus:border-natural-accent rounded-2xl text-base text-natural-text placeholder:text-natural-muted/70 outline-none"
             />
           </div>
 
-          <div className="pt-4 flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-3">
+          {/* Step 3: Action Buttons */}
+          <div className="space-y-2.5 pt-1 pb-2">
+            <div className="text-sm font-bold text-natural-text px-1">
+              {t.formChooseAction}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  const val = parseFloat(quantity);
-                  if (!val || val <= 0) {
-                    toast.error('Enter valid quantity');
-                    return;
-                  }
-                  onSubmit(val, 'IN', remarks, location);
-                }}
                 disabled={isSubmitting}
+                onClick={() => handleAction('IN')}
                 className={cn(
-                  "py-4 rounded-2xl font-black text-sm flex flex-col items-center justify-center gap-1 transition-all uppercase tracking-widest shadow-lg",
-                  "bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20 active:scale-95",
-                  "disabled:opacity-50 disabled:cursor-not-allowed"
+                  'min-h-[68px] px-3 py-3 rounded-2xl bg-emerald-700 active:bg-emerald-800 text-white flex flex-col items-center justify-center gap-0.5 active:scale-[0.98] transition-transform',
+                  'disabled:opacity-50'
                 )}
               >
-                <div className="text-[10px] opacity-70">Log As</div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5" />
-                  Put (IN)
-                </div>
+                <span className="flex items-center gap-1.5 text-base font-extrabold">
+                  <ArrowDownToLine className="w-5 h-5" />
+                  {t.actionIn}
+                </span>
+                <span className="text-xs opacity-90">{t.actionInHint}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  const val = parseFloat(quantity);
-                  if (!val || val <= 0) {
-                    toast.error('Enter valid quantity');
-                    return;
-                  }
-                  onSubmit(val, 'OUT', remarks, location);
-                }}
                 disabled={isSubmitting}
+                onClick={() => handleAction('OUT')}
                 className={cn(
-                  "py-4 rounded-2xl font-black text-sm flex flex-col items-center justify-center gap-1 transition-all uppercase tracking-widest shadow-lg",
-                  "bg-red-600 hover:bg-red-700 text-white shadow-red-600/20 active:scale-95",
-                  "disabled:opacity-50 disabled:cursor-not-allowed"
+                  'min-h-[68px] px-3 py-3 rounded-2xl bg-red-700 active:bg-red-800 text-white flex flex-col items-center justify-center gap-0.5 active:scale-[0.98] transition-transform',
+                  'disabled:opacity-50'
                 )}
               >
-                <div className="text-[10px] opacity-70">Log As</div>
-                <div className="flex items-center gap-2">
-                  <X className="w-5 h-5" />
-                  Take (OUT)
-                </div>
+                <span className="flex items-center gap-1.5 text-base font-extrabold">
+                  <ArrowUpFromLine className="w-5 h-5" />
+                  {t.actionOut}
+                </span>
+                <span className="text-xs opacity-90">{t.actionOutHint}</span>
               </button>
             </div>
 
             <button
               type="button"
-              onClick={() => {
-                const val = parseFloat(quantity);
-                if (!val || val <= 0) {
-                  toast.error('Enter valid quantity');
-                  return;
-                }
-                onSubmit(val, 'AUDIT', remarks, location);
-              }}
               disabled={isSubmitting}
+              onClick={() => handleAction('AUDIT')}
               className={cn(
-                "w-full py-4 rounded-2xl font-black text-sm flex flex-col items-center justify-center gap-1 transition-all uppercase tracking-widest shadow-lg",
-                "bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20 active:scale-95",
-                "disabled:opacity-50 disabled:cursor-not-allowed"
+                'w-full min-h-[58px] px-4 py-3 rounded-2xl bg-blue-700 active:bg-blue-800 text-white flex items-center justify-center gap-2 active:scale-[0.98] transition-transform',
+                'disabled:opacity-50'
               )}
             >
-              <div className="text-[10px] opacity-70">Set Absolute Count</div>
-              <div className="flex items-center gap-2">
-                <ClipboardCheck className="w-5 h-5" />
-                Stock Take (AUDIT)
-              </div>
+              <ClipboardCheck className="w-5 h-5 shrink-0" />
+              <span className="text-base font-extrabold">{t.actionAudit}</span>
+              <span className="text-xs opacity-90">({t.actionAuditHint})</span>
             </button>
           </div>
         </form>
-      </div>
+      </motion.div>
     </motion.div>
-  );
-}
-
-function DetailRow({ icon, label, value }: { icon: ReactNode, label: string, value: string }) {
-  return (
-    <div className="flex items-center gap-4 p-3 bg-white rounded-xl border border-natural-border/50 shadow-sm">
-      <div className="p-2 bg-natural-bg rounded-lg text-natural-accent">
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <div className="text-[9px] font-black text-natural-muted uppercase tracking-widest">{label}</div>
-        <div className="font-bold text-natural-text truncate leading-tight">{value}</div>
-      </div>
-    </div>
   );
 }

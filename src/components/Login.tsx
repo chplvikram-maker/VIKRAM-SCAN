@@ -1,84 +1,146 @@
 import { useState, type FormEvent } from 'react';
-import { User, ArrowRight, PackageSearch } from 'lucide-react';
+import { User, ArrowRight, Package, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { TEXT as t } from '../lib/i18n';
 
 interface LoginProps {
   onLogin: (username: string) => void;
+  savedWorkers: string[];
+  onRemoveWorker: (username: string) => void;
 }
 
-export default function Login({ onLogin }: LoginProps) {
+export default function Login({
+  onLogin,
+  savedWorkers,
+  onRemoveWorker,
+}: LoginProps) {
   const [username, setUsername] = useState('');
+  const [editMode, setEditMode] = useState(false);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (username.trim()) {
-      onLogin(username.trim());
+    const cleaned = username.trim();
+    if (cleaned) {
+      onLogin(cleaned);
     }
   };
 
   return (
-    <div className="min-h-screen bg-natural-bg flex items-center justify-center p-6 relative overflow-hidden">
-      {/* Background Decorative Rings */}
-      <div className="absolute top-[-20%] right-[-20%] w-[60%] h-[60%] bg-natural-accent/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-[-20%] left-[-20%] w-[60%] h-[60%] bg-natural-accent/10 rounded-full blur-3xl pointer-events-none" />
-
-      <motion.div 
-        initial={{ opacity: 0, y: 30 }}
+    <div className="min-h-dvh bg-natural-screen flex flex-col justify-center px-5 py-10">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ type: "spring", damping: 25, stiffness: 120 }}
-        className="w-full max-w-sm space-y-10 relative z-10"
+        transition={{ duration: 0.22 }}
+        className="w-full max-w-sm mx-auto space-y-7"
       >
-        <div className="space-y-5 text-center flex flex-col items-center">
-          <div className="w-20 h-20 bg-natural-accent rounded-[2rem] flex items-center justify-center shadow-2xl shadow-natural-accent/25 hover:rotate-6 transition-transform duration-300">
-            <PackageSearch className="w-10 h-10 text-white" />
+        {/* Brand Header */}
+        <div className="text-center space-y-3">
+          <div className="w-16 h-16 bg-natural-accent rounded-2xl flex items-center justify-center mx-auto shadow-sm">
+            <Package className="w-8 h-8 text-white" />
           </div>
-          <div className="space-y-1.5">
-            <h1 className="text-5xl font-black text-natural-text tracking-tighter leading-none">
-              CHPL <span className="text-natural-accent font-light">BOTTLE</span>
+          <div className="space-y-1">
+            <h1 className="text-2xl font-extrabold text-natural-text tracking-tight">
+              {t.brand}
             </h1>
-            <p className="text-natural-muted font-black uppercase tracking-[0.3em] text-[9px]">
-              Inventory Control Terminal
+            <p className="text-base font-bold text-natural-text">
+              {t.loginTitle}
+            </p>
+            <p className="text-sm text-natural-muted">
+              {t.loginSubtitle}
             </p>
           </div>
         </div>
 
-        <div className="bg-natural-screen border border-natural-border p-8 rounded-[2.5rem] shadow-xl space-y-6">
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="space-y-2">
-              <label className="text-[10px] font-black text-natural-muted uppercase tracking-[0.25em] ml-2">
-                Operator Identity
-              </label>
-              <div className="relative group">
-                <User className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-natural-muted group-focus-within:text-natural-accent transition-colors duration-200" />
-                <input
-                  type="text"
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="USERNAME / STAFF ID"
-                  className="w-full pl-13 pr-5 py-4 bg-white rounded-2xl border-2 border-natural-border/60 focus:border-natural-accent outline-none transition-all duration-200 text-natural-text font-bold text-sm shadow-inner placeholder:text-zinc-300"
-                  autoFocus
-                />
-              </div>
+        {/* Saved Workers One-Tap Selection */}
+        {savedWorkers.length > 0 && (
+          <section className="bg-white border border-natural-border rounded-3xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold text-natural-muted">
+                {t.savedWorkers}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditMode((v) => !v)}
+                className="min-h-[34px] px-3 rounded-lg text-xs font-bold text-natural-accent bg-natural-bg"
+              >
+                {editMode ? t.done : t.removeWorker}
+              </button>
             </div>
 
-            <button
-              type="submit"
-              className="w-full bg-natural-accent hover:bg-natural-accent/90 text-white py-4.5 rounded-2xl font-black uppercase tracking-widest text-xs shadow-lg shadow-natural-accent/10 hover:scale-[1.01] active:scale-[0.99] transition-all duration-200 flex items-center justify-center gap-2"
-            >
-              Start Session
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-        </div>
+            <div className="grid grid-cols-1 gap-2">
+              {savedWorkers.map((worker) => (
+                <div key={worker} className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editMode) onLogin(worker);
+                    }}
+                    className="flex-1 min-h-[54px] px-4 rounded-2xl bg-natural-screen border border-natural-border active:bg-natural-bg flex items-center justify-between gap-3 text-left"
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span className="w-9 h-9 rounded-xl bg-natural-accent/10 text-natural-accent flex items-center justify-center shrink-0">
+                        <User className="w-5 h-5" />
+                      </span>
+                      <span className="text-base font-bold text-natural-text truncate">
+                        {worker}
+                      </span>
+                    </span>
+                    {!editMode && (
+                      <ArrowRight className="w-5 h-5 text-natural-muted shrink-0" />
+                    )}
+                  </button>
+                  {editMode && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveWorker(worker)}
+                      aria-label={`${t.removeWorker} ${worker}`}
+                      className="min-w-[50px] min-h-[54px] rounded-2xl bg-red-50 border border-red-200 text-red-700 flex items-center justify-center shrink-0"
+                    >
+                      <Trash2 className="w-5 h-5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
-        <div className="flex items-center gap-4 px-4 opacity-50">
-          <div className="flex-1 h-[1px] bg-natural-muted/20" />
-          <div className="text-[8px] font-black text-natural-muted uppercase tracking-[0.3em] whitespace-nowrap">
-            Warehouse Ops Control
+        {/* New Worker Name Form */}
+        <form
+          onSubmit={handleSubmit}
+          className="bg-white border border-natural-border rounded-3xl p-4 space-y-4"
+        >
+          <div className="space-y-1.5">
+            <label
+              htmlFor="worker-name"
+              className="block text-sm font-bold text-natural-text"
+            >
+              {t.newWorkerLabel}
+            </label>
+            <div className="relative">
+              <User className="w-5 h-5 text-natural-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="worker-name"
+                type="text"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder={t.newWorkerPlaceholder}
+                autoComplete="name"
+                className="w-full min-h-[54px] pl-11 pr-4 rounded-2xl bg-natural-screen border border-natural-border focus:border-natural-accent text-base font-semibold text-natural-text placeholder:font-normal placeholder:text-natural-muted/75 outline-none"
+              />
+            </div>
           </div>
-          <div className="flex-1 h-[1px] bg-natural-muted/20" />
-        </div>
+
+          <button
+            type="submit"
+            disabled={!username.trim()}
+            className="w-full min-h-[56px] rounded-2xl bg-natural-accent disabled:opacity-45 text-white text-base font-bold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform"
+          >
+            <span>{t.startWork}</span>
+            <ArrowRight className="w-5 h-5" />
+          </button>
+        </form>
       </motion.div>
     </div>
   );

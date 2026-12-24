@@ -1,18 +1,48 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
   --color-natural-bg: #E6E6DF;
   --color-natural-screen: #F9F9F4;
-  --color-natural-accent: #5A5A40;
-  --color-natural-text: #2D2D2A;
-  --color-natural-muted: #8A8A80;
-  --color-natural-border: #E2E2D8;
+  --color-natural-accent: #4E5035;
+  --color-natural-text: #20201C;
+  --color-natural-muted: #66665C;
+  --color-natural-border: #D4D4C7;
 }
 
 @layer base {
+  html,
   body {
-    @apply bg-natural-bg text-natural-text font-sans;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-natural-bg text-natural-text font-sans antialiased;
+    overscroll-behavior-y: contain;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

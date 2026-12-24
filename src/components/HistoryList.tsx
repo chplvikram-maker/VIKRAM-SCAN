@@ -1,26 +1,59 @@
 import { useState, useMemo } from 'react';
 import { HistoryEntry } from '../types';
-import { Clock, Edit2, Search, ArrowUpDown, Calendar, Hash, Filter, X, ChevronDown, Check, ClipboardCheck, Box, History, CheckCircle2, Smartphone, Monitor, MapPin, TrendingUp, TrendingDown, BarChart2, Activity, Download, Layers } from 'lucide-react';
+import {
+  Clock,
+  Edit2,
+  Search,
+  ArrowUpDown,
+  Calendar,
+  Hash,
+  Filter,
+  X,
+  MapPin,
+  Download,
+  TrendingUp,
+  TrendingDown,
+  Layers,
+  Box,
+  ChevronDown,
+  ClipboardCheck,
+} from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { toast } from 'react-hot-toast';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from 'recharts';
+import { TEXT as t } from '../lib/i18n';
 
 interface CustomTooltipProps {
   active?: boolean;
-  payload?: any[];
+  payload?: Array<{
+    payload: {
+      fullName: string;
+      barcode: string;
+      quantity: number;
+      unit?: string;
+    };
+  }>;
 }
 
-const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
-  if (active && payload && payload.length) {
+const ChartTooltip = ({ active, payload }: CustomTooltipProps) => {
+  if (active && payload && payload.length > 0) {
     const data = payload[0].payload;
     return (
-      <div className="bg-white border border-zinc-200 p-3 rounded-2xl shadow-xl text-[10px] font-bold">
-        <p className="font-black text-zinc-900 uppercase leading-none mb-1">{data.fullName}</p>
-        <p className="text-zinc-400 tracking-wider mb-2 text-[8px]">BARCODE: {data.barcode}</p>
-        <div className="flex items-center gap-1">
-          <span className="text-zinc-900 font-extrabold text-sm">{data.quantity}</span>
-          <span className="text-zinc-500 uppercase text-[9px]">{data.unit || 'PCS'}</span>
-        </div>
+      <div className="bg-white border border-natural-border p-3 rounded-xl shadow-lg text-xs">
+        <p className="font-bold text-natural-text leading-snug">{data.fullName}</p>
+        <p className="font-mono text-natural-muted mt-0.5">{data.barcode}</p>
+        <p className="font-mono font-bold text-sm text-natural-text mt-1">
+          {data.quantity.toLocaleString()} {data.unit || 'PCS'}
+        </p>
       </div>
     );
   }
@@ -30,45 +63,89 @@ const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
 interface HistoryListProps {
   entries: HistoryEntry[];
   onEditLast: () => void;
+  mode: 'activity' | 'summary';
+  onGoToEntry?: () => void;
+}
+
+interface ItemStockAllocation {
+  locationName: string;
+  in: number;
+  out: number;
+  lastAudit: number | null;
+  net: number;
+}
+
+interface ItemStockSummary {
+  barcode: string;
+  name: string;
+  category: string;
+  in: number;
+  out: number;
+  lastAudit: number | null;
+  uom: string;
+  netStock: number;
+  locations: Record<string, ItemStockAllocation>;
+}
+
+interface LocationStockSummary {
+  locationName: string;
+  items: Array<{
+    barcode: string;
+    name: string;
+    category: string;
+    in: number;
+    out: number;
+    lastAudit: number | null;
+    uom: string;
+    netStock: number;
+  }>;
+  totalIn: number;
+  totalOut: number;
+  uniqueItemsCount: number;
 }
 
 type SortField = 'date' | 'quantity';
 type SortOrder = 'asc' | 'desc';
 
-export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
+export default function HistoryList({
+  entries,
+  onEditLast,
+  mode,
+  onGoToEntry,
+}: HistoryListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  
-  // New Filter States
+
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedType, setSelectedType] = useState<string>('All');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [showFilters, setShowFilters] = useState(false);
-  const [view, setView] = useState<'activity' | 'summary'>('activity');
+
   const [summaryTab, setSummaryTab] = useState<'item' | 'location'>('item');
   const [reportPeriod, setReportPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
 
   const categories = useMemo(() => {
-    const cats = new Set(entries.map(e => e.category).filter(Boolean));
+    const cats = new Set(entries.map((e) => e.category).filter(Boolean));
     return ['All', ...Array.from(cats)].sort();
   }, [entries]);
 
   const filteredAndSortedEntries = useMemo(() => {
-    let filtered = entries.filter(entry => {
-      // Search Filter
-      const matchesSearch = entry.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                           entry.barcode.toLowerCase().includes(searchQuery.toLowerCase());
-      
-      // Category Filter
-      const matchesCategory = selectedCategory === 'All' || entry.category === selectedCategory;
+    const term = searchQuery.trim().toLowerCase();
+    const filtered = entries.filter((entry) => {
+      const matchesSearch =
+        !term ||
+        entry.name.toLowerCase().includes(term) ||
+        entry.barcode.toLowerCase().includes(term) ||
+        (entry.location || '').toLowerCase().includes(term);
 
-      // Type Filter
+      const matchesCategory =
+        selectedCategory === 'All' || entry.category === selectedCategory;
+
       const matchesType = selectedType === 'All' || entry.type === selectedType;
 
-      // Date Range Filter
       let matchesDate = true;
       if (startDate || endDate) {
         const entryDate = new Date(entry.date).setHours(0, 0, 0, 0);
@@ -90,15 +167,25 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
         const dateA = new Date(a.date).getTime();
         const dateB = new Date(b.date).getTime();
         return sortOrder === 'desc' ? dateB - dateA : dateA - dateB;
-      } else {
-        return sortOrder === 'desc' ? b.quantity - a.quantity : a.quantity - b.quantity;
       }
+      return sortOrder === 'desc'
+        ? b.quantity - a.quantity
+        : a.quantity - b.quantity;
     });
-  }, [entries, searchQuery, sortField, sortOrder, selectedCategory, startDate, endDate]);
+  }, [
+    entries,
+    searchQuery,
+    sortField,
+    sortOrder,
+    selectedCategory,
+    selectedType,
+    startDate,
+    endDate,
+  ]);
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {
-      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortField(field);
       setSortOrder('desc');
@@ -116,146 +203,71 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
   };
 
   const stats = useMemo(() => {
-    return filteredAndSortedEntries.reduce((acc, curr) => {
-      if (curr.type === 'OUT') {
-        acc.out += curr.quantity;
-      } else if (curr.type === 'IN') {
-        acc.in += curr.quantity;
-      } else if (curr.type === 'AUDIT') {
-        acc.auditCount++;
-      }
-      return acc;
-    }, { in: 0, out: 0, auditCount: 0 });
+    return filteredAndSortedEntries.reduce(
+      (acc, curr) => {
+        if (curr.type === 'OUT') acc.out += curr.quantity;
+        else if (curr.type === 'IN') acc.in += curr.quantity;
+        else if (curr.type === 'AUDIT') acc.auditCount++;
+        return acc;
+      },
+      { in: 0, out: 0, auditCount: 0 }
+    );
   }, [filteredAndSortedEntries]);
 
   const reportStats = useMemo(() => {
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime(); // last 7 days including today
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29).getTime(); // last 30 days including today
+    const startOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    ).getTime();
+    const startOfWeek = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - 6
+    ).getTime();
+    const startOfMonth = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - 29
+    ).getTime();
 
-    let todayIn = 0;
-    let todayOut = 0;
-    let todayAudit = 0;
+    const buckets = {
+      daily: { in: 0, out: 0, audit: 0 },
+      weekly: { in: 0, out: 0, audit: 0 },
+      monthly: { in: 0, out: 0, audit: 0 },
+    };
 
-    let weekIn = 0;
-    let weekOut = 0;
-    let weekAudit = 0;
-
-    let monthIn = 0;
-    let monthOut = 0;
-    let monthAudit = 0;
-
-    entries.forEach(entry => {
+    entries.forEach((entry) => {
       const entryTime = new Date(entry.date).getTime();
       const qty = entry.quantity;
-
-      if (entryTime >= startOfToday) {
-        if (entry.type === 'IN') {
-          todayIn += qty;
-        } else if (entry.type === 'OUT') {
-          todayOut += qty;
-        } else if (entry.type === 'AUDIT') {
-          todayAudit++;
-        }
-      }
-
-      if (entryTime >= startOfWeek) {
-        if (entry.type === 'IN') {
-          weekIn += qty;
-        } else if (entry.type === 'OUT') {
-          weekOut += qty;
-        } else if (entry.type === 'AUDIT') {
-          weekAudit++;
-        }
-      }
-
-      if (entryTime >= startOfMonth) {
-        if (entry.type === 'IN') {
-          monthIn += qty;
-        } else if (entry.type === 'OUT') {
-          monthOut += qty;
-        } else if (entry.type === 'AUDIT') {
-          monthAudit++;
-        }
-      }
+      const addTo = (b: { in: number; out: number; audit: number }) => {
+        if (entry.type === 'IN') b.in += qty;
+        else if (entry.type === 'OUT') b.out += qty;
+        else if (entry.type === 'AUDIT') b.audit++;
+      };
+      if (entryTime >= startOfToday) addTo(buckets.daily);
+      if (entryTime >= startOfWeek) addTo(buckets.weekly);
+      if (entryTime >= startOfMonth) addTo(buckets.monthly);
     });
 
     return {
-      daily: {
-        in: todayIn,
-        out: todayOut,
-        totalMoved: todayIn + todayOut,
-        audit: todayAudit,
-        label: "Today's Activity Summary",
-        periodLabel: "Today"
-      },
-      weekly: {
-        in: weekIn,
-        out: weekOut,
-        totalMoved: weekIn + weekOut,
-        audit: weekAudit,
-        label: "Weekly Logistics (Last 7 Days)",
-        periodLabel: "7 Days"
-      },
-      monthly: {
-        in: monthIn,
-        out: monthOut,
-        totalMoved: monthIn + monthOut,
-        audit: monthAudit,
-        label: "Monthly Analytics (Last 30 Days)",
-        periodLabel: "30 Days"
-      }
+      daily: { ...buckets.daily, totalMoved: buckets.daily.in + buckets.daily.out },
+      weekly: { ...buckets.weekly, totalMoved: buckets.weekly.in + buckets.weekly.out },
+      monthly: { ...buckets.monthly, totalMoved: buckets.monthly.in + buckets.monthly.out },
     };
   }, [entries]);
-
-  interface ItemStockAllocation {
-    locationName: string;
-    in: number;
-    out: number;
-    lastAudit: number | null;
-    net: number;
-  }
-
-  interface ItemStockSummary {
-    barcode: string;
-    name: string;
-    category: string;
-    in: number;
-    out: number;
-    lastAudit: number | null;
-    uom: string;
-    netStock: number;
-    locations: Record<string, ItemStockAllocation>;
-  }
-
-  interface LocationStockSummary {
-    locationName: string;
-    items: Array<{
-      barcode: string;
-      name: string;
-      category: string;
-      in: number;
-      out: number;
-      lastAudit: number | null;
-      uom: string;
-      netStock: number;
-    }>;
-    totalIn: number;
-    totalOut: number;
-    uniqueItemsCount: number;
-  }
 
   const parsedStockData = useMemo(() => {
     const itemSummary: Record<string, ItemStockSummary> = {};
     const locSummary: Record<string, LocationStockSummary> = {};
 
-    entries.forEach(entry => {
+    entries.forEach((entry) => {
       const barcode = entry.barcode;
       const itemName = entry.name;
       const category = entry.category || 'General';
       const uom = entry.uom || 'PCS';
-      const loc = (entry.location || 'UNASSIGNED ZONE').toUpperCase().trim();
+      const loc = (entry.location || 'NO RACK').toUpperCase().trim();
       const qty = entry.quantity;
       const type = entry.type;
 
@@ -269,19 +281,18 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
           lastAudit: null,
           uom,
           netStock: 0,
-          locations: {}
+          locations: {},
         };
       }
-      
-      const item = itemSummary[barcode];
 
+      const item = itemSummary[barcode];
       if (!item.locations[loc]) {
         item.locations[loc] = {
           locationName: loc,
           in: 0,
           out: 0,
           lastAudit: null,
-          net: 0
+          net: 0,
         };
       }
       const itemLoc = item.locations[loc];
@@ -303,26 +314,20 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
           items: [],
           totalIn: 0,
           totalOut: 0,
-          uniqueItemsCount: 0
+          uniqueItemsCount: 0,
         };
       }
     });
 
-    Object.values(itemSummary).forEach(item => {
-      const netOverall = (item.lastAudit !== null) 
-        ? item.lastAudit 
-        : (item.in - item.out);
-      item.netStock = netOverall;
-
-      Object.values(item.locations).forEach(itemLoc => {
-        const netLoc = (itemLoc.lastAudit !== null)
-          ? itemLoc.lastAudit
-          : (itemLoc.in - itemLoc.out);
-        itemLoc.net = netLoc;
+    Object.values(itemSummary).forEach((item) => {
+      item.netStock = item.lastAudit !== null ? item.lastAudit : item.in - item.out;
+      (Object.values(item.locations) as ItemStockAllocation[]).forEach((itemLoc) => {
+        itemLoc.net =
+          itemLoc.lastAudit !== null ? itemLoc.lastAudit : itemLoc.in - itemLoc.out;
       });
     });
 
-    Object.values(itemSummary).forEach(item => {
+    Object.values(itemSummary).forEach((item) => {
       Object.entries(item.locations).forEach(([locName, itemLoc]) => {
         const loc = locSummary[locName];
         if (loc) {
@@ -334,7 +339,7 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
             out: itemLoc.out,
             lastAudit: itemLoc.lastAudit,
             uom: item.uom,
-            netStock: itemLoc.net
+            netStock: itemLoc.net,
           });
           loc.totalIn += itemLoc.in;
           loc.totalOut += itemLoc.out;
@@ -342,219 +347,43 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
       });
     });
 
-    Object.values(locSummary).forEach(loc => {
+    Object.values(locSummary).forEach((loc) => {
       loc.uniqueItemsCount = loc.items.length;
     });
 
     return {
       items: Object.values(itemSummary),
-      locations: Object.values(locSummary)
+      locations: Object.values(locSummary),
     };
   }, [entries]);
 
   const stockSummary = parsedStockData.items;
 
-  const handleExportCSV = (exportType: 'log' | 'balance' | 'report') => {
-    let headers: string[] = [];
-    let rows: string[][] = [];
-    let filename = '';
-
-    if (exportType === 'log') {
-      headers = [
-        'ID',
-        'Date & Time',
-        'Barcode',
-        'Item Name',
-        'Category',
-        'Type (IN / OUT / AUDIT)',
-        'Quantity',
-        'Unit (UOM)',
-        'Location Zone',
-        'Remarks/Notes',
-        'Device/Platform'
-      ];
-      rows = entries.map(entry => [
-        entry.id,
-        new Date(entry.date).toLocaleString(),
-        entry.barcode,
-        entry.name,
-        entry.category || 'General',
-        entry.type,
-        entry.quantity.toString(),
-        entry.uom || 'PCS',
-        entry.location || 'UNASSIGNED',
-        entry.remarks || '',
-        entry.deviceInfo || 'Unknown'
-      ]);
-      filename = `ChplBottle_Log_Export_${new Date().toISOString().split('T')[0]}.csv`;
-    } else if (exportType === 'balance') {
-      headers = [
-        'Barcode',
-        'Item Name',
-        'Category',
-        'Location Zone',
-        'Inbound Volume',
-        'Outbound Volume',
-        'Last Audit Level',
-        'Current Net Stock',
-        'Unit'
-      ];
-      parsedStockData.items.forEach(item => {
-        const hasLocations = Object.keys(item.locations).length > 0;
-        if (!hasLocations) {
-          rows.push([
-            item.barcode,
-            item.name,
-            item.category,
-            'UNASSIGNED',
-            item.in.toString(),
-            item.out.toString(),
-            item.lastAudit !== null ? item.lastAudit.toString() : '—',
-            item.netStock.toString(),
-            item.uom
-          ]);
-        } else {
-          (Object.values(item.locations) as ItemStockAllocation[]).forEach(loc => {
-            rows.push([
-              item.barcode,
-              item.name,
-              item.category,
-              loc.locationName,
-              loc.in.toString(),
-              loc.out.toString(),
-              loc.lastAudit !== null ? loc.lastAudit.toString() : '—',
-              loc.net.toString(),
-              item.uom
-            ]);
-          });
-        }
-      });
-      filename = `ChplBottle_Inventory_Balance_${new Date().toISOString().split('T')[0]}.csv`;
-    } else if (exportType === 'report') {
-      headers = [
-        'Report Section / Type',
-        'Details Code / Barcode',
-        'Item Name',
-        'Category',
-        'Movement Type',
-        'Quantity Metric',
-        'Location / Placement',
-        'Date & Time / Details Summary'
-      ];
-
-      // Add high level period summaries
-      rows.push(['--- EXECUTIVE SUMMARY STATISTICS ---', '', '', '', '', '', '', '']);
-      rows.push([
-        'DAILY REPORT (TODAY)',
-        'Total Outflow & Inflow',
-        '-',
-        '-',
-        '-',
-        reportStats.daily.totalMoved.toString(),
-        '-',
-        `Recv (In): ${reportStats.daily.in} | Sent (Out): ${reportStats.daily.out} | Audits: ${reportStats.daily.audit}`
-      ]);
-      rows.push([
-        'WEEKLY REPORT (7 DAYS)',
-        'Total Outflow & Inflow',
-        '-',
-        '-',
-        '-',
-        reportStats.weekly.totalMoved.toString(),
-        '-',
-        `Recv (In): ${reportStats.weekly.in} | Sent (Out): ${reportStats.weekly.out} | Audits: ${reportStats.weekly.audit}`
-      ]);
-      rows.push([
-        'MONTHLY REPORT (30 DAYS)',
-        'Total Outflow & Inflow',
-        '-',
-        '-',
-        '-',
-        reportStats.monthly.totalMoved.toString(),
-        '-',
-        `Recv (In): ${reportStats.monthly.in} | Sent (Out): ${reportStats.monthly.out} | Audits: ${reportStats.monthly.audit}`
-      ]);
-
-      rows.push(['', '', '', '', '', '', '', '']);
-      rows.push([`--- MOVEMENT TRANSACTION DETAILS FOR THE ACTIVE ${reportPeriod.toUpperCase()} REPORT ---`, '', '', '', '', '', '', '']);
-
-      const now = new Date();
-      const activeStartTime = reportPeriod === 'daily'
-        ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-        : reportPeriod === 'weekly'
-          ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime()
-          : new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29).getTime();
-
-      const activeEntries = entries.filter(e => new Date(e.date).getTime() >= activeStartTime);
-
-      if (activeEntries.length === 0) {
-        rows.push([`NO MOVEMENTS RECORDED FOR ${reportPeriod.toUpperCase()}`, '', '', '', '', '', '', '']);
-      } else {
-        activeEntries.forEach(entry => {
-          rows.push([
-            `${reportPeriod.toUpperCase()} LOG`,
-            entry.barcode,
-            entry.name,
-            entry.category || 'General',
-            entry.type,
-            entry.quantity.toString(),
-            entry.location || 'UNASSIGNED',
-            new Date(entry.date).toLocaleString()
-          ]);
-        });
-      }
-
-      filename = `ChplBottle_${reportPeriod.toUpperCase()}_Report_${now.toISOString().split('T')[0]}.csv`;
-    }
-
-    const escapeCSV = (val: string) => {
-      const clean = (val || '').replace(/"/g, '""');
-      return clean.includes(',') || clean.includes('\n') || clean.includes('"') ? `"${clean}"` : clean;
-    };
-
-    const csvContent = [
-      headers.map(escapeCSV).join(','),
-      ...rows.map(line => line.map(escapeCSV).join(','))
-    ].join('\n');
-
-    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    if (link.download !== undefined) {
-      const url = URL.createObjectURL(blob);
-      link.setAttribute('href', url);
-      link.setAttribute('download', filename);
-      link.style.visibility = 'hidden';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    }
-  };
-
   const topInMoving = useMemo(() => {
     return [...stockSummary]
-      .filter(item => item.in > 0)
+      .filter((item) => item.in > 0)
       .sort((a, b) => b.in - a.in)
       .slice(0, 5)
-      .map(item => ({
-        name: item.name.length > 14 ? item.name.substring(0, 12) + '..' : item.name,
+      .map((item) => ({
+        name: item.name.length > 12 ? item.name.slice(0, 11) + '..' : item.name,
         fullName: item.name,
         quantity: item.in,
         barcode: item.barcode,
-        unit: item.uom
+        unit: item.uom,
       }));
   }, [stockSummary]);
 
   const topOutMoving = useMemo(() => {
     return [...stockSummary]
-      .filter(item => item.out > 0)
+      .filter((item) => item.out > 0)
       .sort((a, b) => b.out - a.out)
       .slice(0, 5)
-      .map(item => ({
-        name: item.name.length > 14 ? item.name.substring(0, 12) + '..' : item.name,
+      .map((item) => ({
+        name: item.name.length > 12 ? item.name.slice(0, 11) + '..' : item.name,
         fullName: item.name,
         quantity: item.out,
         barcode: item.barcode,
-        unit: item.uom
+        unit: item.uom,
       }));
   }, [stockSummary]);
 
@@ -564,920 +393,988 @@ export default function HistoryList({ entries, onEditLast }: HistoryListProps) {
     if (selectedType !== 'All') count++;
     if (startDate) count++;
     if (endDate) count++;
-    if (searchQuery) count++;
+    if (searchQuery.trim()) count++;
     return count;
-  }, [selectedCategory, startDate, endDate, searchQuery]);
+  }, [selectedCategory, selectedType, startDate, endDate, searchQuery]);
 
-  return (
-    <div className="space-y-6">
-      {/* Stock Activity Summary */}
-      <div className="grid grid-cols-3 gap-2 px-1">
-        <div className="bg-emerald-50 border border-emerald-100 p-3 rounded-2xl shadow-sm">
-          <div className="flex items-center gap-1.5 mb-1">
-            <div className="w-1 h-1 bg-emerald-500 rounded-full animate-pulse" />
-            <span className="text-[8px] font-black text-emerald-700 uppercase tracking-widest">Put (IN)</span>
-          </div>
-          <div className="text-xl font-black text-emerald-700 flex items-baseline gap-1">
-            {stats.in.toLocaleString()}
-            <span className="text-[9px] opacity-70">{stats.in === 1 ? 'unit' : 'units'}</span>
-          </div>
-        </div>
-        <div className="bg-red-50 border border-red-100 p-3 rounded-2xl shadow-sm">
-          <div className="flex items-center gap-1.5 mb-1">
-            <div className="w-1 h-1 bg-red-500 rounded-full animate-pulse" />
-            <span className="text-[8px] font-black text-red-700 uppercase tracking-widest">Take (OUT)</span>
-          </div>
-          <div className="text-xl font-black text-red-700 flex items-baseline gap-1">
-            {stats.out.toLocaleString()}
-            <span className="text-[9px] opacity-70">{stats.out === 1 ? 'unit' : 'units'}</span>
-          </div>
-        </div>
-        <div className="bg-blue-50 border border-blue-100 p-3 rounded-2xl shadow-sm">
-          <div className="flex items-center gap-1.5 mb-1">
-            <div className="w-1 h-1 bg-blue-500 rounded-full animate-pulse" />
-            <span className="text-[8px] font-black text-blue-700 uppercase tracking-widest">Audits</span>
-          </div>
-          <div className="text-xl font-black text-blue-700 flex items-baseline gap-1">
-            {stats.auditCount.toLocaleString()}
-            <span className="text-[9px] opacity-70">logs</span>
-          </div>
-        </div>
-      </div>
+  const handleExportCSV = (exportType: 'log' | 'balance' | 'report') => {
+    let headers: string[] = [];
+    let rows: string[][] = [];
+    let filename = '';
+    const todayStr = new Date().toISOString().split('T')[0];
 
+    if (exportType === 'log') {
+      headers = [
+        'ID',
+        'Date & Time',
+        'Code',
+        'Item Name',
+        'Group',
+        'Type (IN / OUT / AUDIT)',
+        'Quantity',
+        'Unit',
+        'Rack Place',
+        'Note',
+      ];
+      rows = entries.map((entry) => [
+        entry.id,
+        new Date(entry.date).toLocaleString(),
+        entry.barcode,
+        entry.name,
+        entry.category || 'General',
+        entry.type,
+        String(entry.quantity),
+        entry.uom || 'PCS',
+        entry.location || 'NO RACK',
+        entry.remarks || '',
+      ]);
+      filename = `ChplBottle_Log_${todayStr}.csv`;
+    } else if (exportType === 'balance') {
+      headers = [
+        'Code',
+        'Item Name',
+        'Group',
+        'Rack Place',
+        'In',
+        'Out',
+        'Last Check',
+        'Left Now',
+        'Unit',
+      ];
+      parsedStockData.items.forEach((item) => {
+        const locs = Object.values(item.locations) as ItemStockAllocation[];
+        if (locs.length === 0) {
+          rows.push([
+            item.barcode,
+            item.name,
+            item.category,
+            'NO RACK',
+            String(item.in),
+            String(item.out),
+            item.lastAudit !== null ? String(item.lastAudit) : '-',
+            String(item.netStock),
+            item.uom,
+          ]);
+        } else {
+          locs.forEach((loc) => {
+            rows.push([
+              item.barcode,
+              item.name,
+              item.category,
+              loc.locationName,
+              String(loc.in),
+              String(loc.out),
+              loc.lastAudit !== null ? String(loc.lastAudit) : '-',
+              String(loc.net),
+              item.uom,
+            ]);
+          });
+        }
+      });
+      filename = `ChplBottle_Stock_${todayStr}.csv`;
+    } else {
+      headers = [
+        'Section',
+        'Code',
+        'Item Name',
+        'Group',
+        'Type',
+        'Quantity',
+        'Rack Place',
+        'Date & Details',
+      ];
+      rows.push([
+        'TODAY',
+        'Total',
+        '-',
+        '-',
+        '-',
+        String(reportStats.daily.totalMoved),
+        '-',
+        `In: ${reportStats.daily.in} | Out: ${reportStats.daily.out} | Checks: ${reportStats.daily.audit}`,
+      ]);
+      rows.push([
+        '7 DAYS',
+        'Total',
+        '-',
+        '-',
+        '-',
+        String(reportStats.weekly.totalMoved),
+        '-',
+        `In: ${reportStats.weekly.in} | Out: ${reportStats.weekly.out} | Checks: ${reportStats.weekly.audit}`,
+      ]);
+      rows.push([
+        '30 DAYS',
+        'Total',
+        '-',
+        '-',
+        '-',
+        String(reportStats.monthly.totalMoved),
+        '-',
+        `In: ${reportStats.monthly.in} | Out: ${reportStats.monthly.out} | Checks: ${reportStats.monthly.audit}`,
+      ]);
+
+      const now = new Date();
+      const activeStartTime =
+        reportPeriod === 'daily'
+          ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+          : reportPeriod === 'weekly'
+            ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime()
+            : new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29).getTime();
+
+      entries
+        .filter((e) => new Date(e.date).getTime() >= activeStartTime)
+        .forEach((entry) => {
+          rows.push([
+            reportPeriod.toUpperCase(),
+            entry.barcode,
+            entry.name,
+            entry.category || 'General',
+            entry.type,
+            String(entry.quantity),
+            entry.location || 'NO RACK',
+            new Date(entry.date).toLocaleString(),
+          ]);
+        });
+      filename = `ChplBottle_${reportPeriod.toUpperCase()}_Report_${todayStr}.csv`;
+    }
+
+    const escapeCSV = (val: string) => {
+      const clean = (val || '').replace(/"/g, '""');
+      return clean.includes(',') || clean.includes('\n') || clean.includes('"')
+        ? `"${clean}"`
+        : clean;
+    };
+
+    const csvContent = [
+      headers.map(escapeCSV).join(','),
+      ...rows.map((line) => line.map(escapeCSV).join(',')),
+    ].join('\n');
+
+    const blob = new Blob(['\uFEFF' + csvContent], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success(t.toastExportDone);
+  };
+
+  if (mode === 'activity') {
+    return (
       <div className="space-y-4">
-        {/* View Switcher */}
-        <div className="flex bg-natural-bg p-1 rounded-2xl border border-natural-border/50 shadow-inner">
-          <button 
-            onClick={() => setView('activity')}
-            className={cn(
-              "flex-1 py-3 rounded-xl font-black text-[9px] uppercase tracking-[0.2em] transition-all",
-              view === 'activity' ? "bg-white text-natural-accent shadow-sm" : "text-natural-muted hover:text-natural-text"
-            )}
-          >
-            Transaction Log
-          </button>
-          <button 
-            onClick={() => setView('summary')}
-            className={cn(
-              "flex-1 py-3 rounded-xl font-black text-[9px] uppercase tracking-[0.2em] transition-all",
-              view === 'summary' ? "bg-white text-natural-accent shadow-sm" : "text-natural-muted hover:text-natural-text"
-            )}
-          >
-            Stock Balance
-          </button>
+        {/* Summary Strip */}
+        <div className="grid grid-cols-3 gap-2">
+          <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-2xl">
+            <div className="text-xs font-bold text-emerald-800">{t.inLabel}</div>
+            <div className="font-mono text-xl font-bold text-emerald-900 tabular-nums mt-0.5">
+              {stats.in.toLocaleString()}
+            </div>
+          </div>
+          <div className="bg-red-50 border border-red-200 p-3 rounded-2xl">
+            <div className="text-xs font-bold text-red-800">{t.outLabel}</div>
+            <div className="font-mono text-xl font-bold text-red-900 tabular-nums mt-0.5">
+              {stats.out.toLocaleString()}
+            </div>
+          </div>
+          <div className="bg-blue-50 border border-blue-200 p-3 rounded-2xl">
+            <div className="text-xs font-bold text-blue-800">{t.auditLabel}</div>
+            <div className="font-mono text-xl font-bold text-blue-900 tabular-nums mt-0.5">
+              {stats.auditCount.toLocaleString()}
+            </div>
+          </div>
         </div>
 
-        {view === 'activity' ? (
-          <>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-2">
-              <h3 className="text-[10px] font-black text-natural-muted uppercase tracking-[0.2em] flex items-center gap-2">
-                <Clock className="w-4 h-4" />
-                Recent Records
-              </h3>
-              {entries.length > 0 && (
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                  <button 
-                    onClick={onEditLast}
-                    className="flex-1 sm:flex-initial text-[10px] font-black text-natural-accent hover:text-natural-text flex items-center justify-center gap-1 bg-white px-3 py-2 rounded-xl transition-colors border border-natural-border shadow-sm uppercase tracking-widest"
-                  >
-                    <Edit2 className="w-3" />
-                    Edit Last
-                  </button>
-                  <button
-                    onClick={() => handleExportCSV('log')}
-                    className="flex-1 sm:flex-initial text-[10px] font-black text-emerald-700 hover:text-emerald-800 flex items-center justify-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 rounded-xl transition-colors border border-emerald-100 shadow-sm uppercase tracking-widest"
-                  >
-                    <Download className="w-3.5 h-3.5 text-emerald-600 animate-pulse" />
-                    Export Excel
-                  </button>
-                </div>
-              )}
+        {/* Header Actions */}
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-natural-text flex items-center gap-2">
+            <Clock className="w-4 h-4 text-natural-accent" />
+            {t.recentTitle}
+          </h2>
+          {entries.length > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onEditLast}
+                className="min-h-[40px] px-3 rounded-xl bg-white border border-natural-border text-xs font-bold text-natural-text flex items-center gap-1.5"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+                {t.editLast}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportCSV('log')}
+                className="min-h-[40px] px-3 rounded-xl bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {t.exportExcel}
+              </button>
             </div>
+          )}
+        </div>
 
+        {/* Search & Filter */}
         {entries.length > 0 && (
-          <div className="space-y-3">
-            <div className="flex gap-2 px-1">
-              <div className="relative group flex-1">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-natural-muted group-focus-within:text-natural-accent transition-colors" />
-                <input 
+          <div className="space-y-2.5">
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-natural-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
                   type="text"
-                  placeholder={
-                    entries.length > 0
-                      ? `LAST ENTRY: ${entries[0].name.toUpperCase()} (${entries[0].type} ${entries[0].quantity} ${entries[0].uom || 'PCS'})`
-                      : "SEARCH ENTRIES..."
-                  }
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3.5 bg-white/50 rounded-xl border border-natural-border focus:border-natural-accent outline-none transition-all text-natural-text font-bold text-xs tracking-widest uppercase truncate"
+                  placeholder={t.searchLogPlaceholder}
+                  className="w-full min-h-[48px] pl-10 pr-9 bg-white border border-natural-border focus:border-natural-accent rounded-2xl text-sm font-medium outline-none"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label={t.clearSearch}
+                    className="min-w-[38px] min-h-[38px] absolute right-1 top-1/2 -translate-y-1/2 flex items-center justify-center text-natural-muted"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
-              <button 
-                onClick={() => setShowFilters(!showFilters)}
+              <button
+                type="button"
+                onClick={() => setShowFilters((v) => !v)}
                 className={cn(
-                  "p-3.5 rounded-xl border transition-all relative min-w-[48px] flex items-center justify-center",
+                  'min-h-[48px] px-3.5 rounded-2xl border text-xs font-bold flex items-center gap-1.5 shrink-0',
                   showFilters || activeFilterCount > 0
-                    ? "bg-natural-text text-white border-natural-text" 
-                    : "bg-white text-natural-muted border-natural-border hover:bg-natural-bg"
+                    ? 'bg-natural-text text-white border-natural-text'
+                    : 'bg-white text-natural-text border-natural-border'
                 )}
               >
-                <Filter className="w-3.5 h-3.5" />
+                <Filter className="w-4 h-4" />
+                <span>{t.filterBtn}</span>
                 {activeFilterCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-4 h-4 bg-natural-accent text-white text-[8px] font-black rounded-full flex items-center justify-center border-2 border-natural-bg animate-in zoom-in">
-                    {activeFilterCount}
-                  </span>
+                  <span className="font-mono">({activeFilterCount})</span>
                 )}
               </button>
             </div>
 
-            <AnimatePresence>
+            <AnimatePresence initial={false}>
               {showFilters && (
                 <motion.div
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
-                  className="overflow-hidden bg-white/30 rounded-2xl border border-natural-border/50 mx-1"
+                  className="overflow-hidden"
                 >
-                  <div className="p-4 space-y-4">
-                    {/* Category Filter */}
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between px-1">
-                        <label className="text-[10px] font-black text-natural-muted uppercase tracking-[0.2em]">By Category</label>
-                        {selectedCategory !== 'All' && (
-                          <button 
-                            onClick={() => setSelectedCategory('All')}
-                            className="text-[10px] font-black text-natural-accent uppercase tracking-widest px-2 py-1 hover:bg-natural-accent/5 rounded-md transition-colors"
-                          >
-                            Reset
-                          </button>
-                        )}
+                  <div className="bg-white border border-natural-border rounded-2xl p-4 space-y-4">
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold text-natural-muted">
+                        {t.filterAction}
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        {categories.map(cat => (
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[
+                          { id: 'All', label: t.filterEvery },
+                          { id: 'IN', label: t.inLabel },
+                          { id: 'OUT', label: t.outLabel },
+                          { id: 'AUDIT', label: t.auditLabel },
+                        ].map((opt) => (
                           <button
-                            key={cat}
-                            onClick={() => setSelectedCategory(cat)}
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSelectedType(opt.id)}
                             className={cn(
-                              "px-4 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all min-h-[40px] flex items-center justify-center",
-                              selectedCategory === cat 
-                                ? "bg-natural-accent text-white shadow-md shadow-natural-accent/20" 
-                                : "bg-white/70 text-natural-muted border border-natural-border hover:bg-white"
+                              'min-h-[42px] rounded-xl text-xs font-bold border',
+                              selectedType === opt.id
+                                ? 'bg-natural-accent text-white border-natural-accent'
+                                : 'bg-natural-screen text-natural-text border-natural-border'
                             )}
                           >
-                            {cat}
+                            {opt.label}
                           </button>
                         ))}
                       </div>
                     </div>
 
-                    {/* Date Range Filter */}
-                    <div className="space-y-3">
-                       <label className="text-[10px] font-black text-natural-muted uppercase tracking-[0.2em] ml-1">By Transaction Type</label>
-                       <div className="flex gap-2">
-                         {['All', 'IN', 'OUT'].map(t => (
-                           <button
-                             key={t}
-                             onClick={() => setSelectedType(t)}
-                             className={cn(
-                               "flex-1 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all border",
-                               selectedType === t 
-                                 ? "bg-natural-text text-white border-natural-text" 
-                                 : "bg-white/70 text-natural-muted border-natural-border hover:bg-white"
-                             )}
-                           >
-                             {t === 'All' ? 'Every' : t === 'IN' ? 'Put' : 'Take'}
-                           </button>
-                         ))}
-                       </div>
+                    {categories.length > 1 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-bold text-natural-muted">
+                          {t.filterCategory}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {categories.map((cat) => (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setSelectedCategory(cat)}
+                              className={cn(
+                                'min-h-[38px] px-3 rounded-xl text-xs font-bold border',
+                                selectedCategory === cat
+                                  ? 'bg-natural-accent text-white border-natural-accent'
+                                  : 'bg-natural-screen text-natural-text border-natural-border'
+                              )}
+                            >
+                              {cat === 'All' ? t.allGroup : cat}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold text-natural-muted">
+                        {t.filterDates}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="date"
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          aria-label="Start date"
+                          className="w-full min-h-[44px] px-3 bg-natural-screen border border-natural-border rounded-xl text-xs font-semibold outline-none"
+                        />
+                        <input
+                          type="date"
+                          value={endDate}
+                          onChange={(e) => setEndDate(e.target.value)}
+                          aria-label="End date"
+                          className="w-full min-h-[44px] px-3 bg-natural-screen border border-natural-border rounded-xl text-xs font-semibold outline-none"
+                        />
+                      </div>
                     </div>
 
-                    {/* Date Range Filter */}
-                    <div className="space-y-3">
-                       <label className="text-[10px] font-black text-natural-muted uppercase tracking-[0.2em] ml-1">By Date Range</label>
-                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                         <div className="relative">
-                            <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-natural-muted pointer-events-none" />
-                            <input 
-                              type="date"
-                              value={startDate}
-                              aria-label="Start Date"
-                              onChange={(e) => setStartDate(e.target.value)}
-                              className="w-full pl-10 pr-4 py-3 bg-white/50 border border-natural-border rounded-xl text-xs font-bold uppercase outline-none focus:border-natural-accent transition-all min-h-[48px]"
-                            />
-                         </div>
-                         <div className="relative">
-                            <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-natural-muted pointer-events-none" />
-                            <input 
-                              type="date"
-                              value={endDate}
-                              aria-label="End Date"
-                              onChange={(e) => setEndDate(e.target.value)}
-                              className="w-full pl-10 pr-4 py-3 bg-white/50 border border-natural-border rounded-xl text-xs font-bold uppercase outline-none focus:border-natural-accent transition-all min-h-[48px]"
-                            />
-                         </div>
-                       </div>
-                    </div>
-
-                    <div className="pt-4 flex items-center justify-between gap-4 border-t border-natural-border/30">
-                       <button 
-                         onClick={resetFilters}
-                         className="text-[10px] font-black text-red-500 uppercase tracking-widest hover:underline flex items-center gap-2 p-2"
-                       >
-                         <X className="w-3.5 h-3.5" />
-                         Clear All
-                       </button>
-                       <button 
-                         onClick={() => setShowFilters(false)}
-                         className="px-6 py-3 bg-natural-text text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-black/10 active:scale-95 transition-transform"
-                       >
-                         Apply & Close
-                       </button>
+                    <div className="flex items-center justify-between gap-3 pt-2 border-t border-natural-border/70">
+                      <button
+                        type="button"
+                        onClick={resetFilters}
+                        className="min-h-[42px] px-3 text-xs font-bold text-red-700"
+                      >
+                        {t.clearAll}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowFilters(false)}
+                        className="min-h-[42px] px-5 rounded-xl bg-natural-text text-white text-xs font-bold"
+                      >
+                        {t.applyClose}
+                      </button>
                     </div>
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
 
-            <div className="flex flex-col gap-3 px-1">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black text-natural-muted uppercase tracking-[0.2em] ml-1">Order By</span>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  onClick={() => toggleSort('date')}
-                  className={cn(
-                    "flex flex-items items-center justify-between gap-2 py-3.5 px-4 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all shadow-sm min-h-[48px]",
-                    sortField === 'date' 
-                      ? "bg-natural-text text-white border-natural-text shadow-md shadow-black/10" 
-                      : "bg-white text-natural-muted border-natural-border hover:bg-natural-bg"
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <Calendar className="w-3.5 h-3.5" />
-                    <span>Date</span>
-                  </div>
-                  {sortField === 'date' ? (
-                    sortOrder === 'desc' ? <ArrowUpDown className="w-3.5 h-3.5 rotate-180" /> : <ArrowUpDown className="w-3.5 h-3.5" />
-                  ) : <ArrowUpDown className="w-3.5 h-3.5 opacity-20" />}
-                </button>
-                <button
-                  onClick={() => toggleSort('quantity')}
-                  className={cn(
-                    "flex items-center justify-between gap-2 py-3.5 px-4 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all shadow-sm min-h-[48px]",
-                    sortField === 'quantity' 
-                      ? "bg-natural-text text-white border-natural-text shadow-md shadow-black/10" 
-                      : "bg-white text-natural-muted border-natural-border hover:bg-natural-bg"
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <Hash className="w-3.5 h-3.5" />
-                    <span>Quantity</span>
-                  </div>
-                  {sortField === 'quantity' ? (
-                    sortOrder === 'desc' ? <ArrowUpDown className="w-3.5 h-3.5 rotate-180" /> : <ArrowUpDown className="w-3.5 h-3.5" />
-                  ) : <ArrowUpDown className="w-3.5 h-3.5 opacity-20" />}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-3">
-          {entries.length === 0 ? (
-          <div className="p-12 text-center bg-white rounded-[32px] border-2 border-dashed border-natural-border">
-            <p className="text-sm font-bold text-natural-muted uppercase tracking-widest">No entries logged</p>
-            <p className="text-[10px] text-natural-muted/60 mt-1 uppercase tracking-widest font-black">Scan to begin session</p>
-          </div>
-        ) : filteredAndSortedEntries.length === 0 ? (
-          <div className="p-12 text-center bg-white rounded-[32px] border border-natural-border">
-            <p className="text-[10px] font-black text-natural-muted uppercase tracking-widest">No matches found</p>
-          </div>
-        ) : (
-          filteredAndSortedEntries.map((entry, idx) => {
-            const isExpanded = expandedId === entry.date + idx;
-            return (
-              <motion.div
-                key={entry.date + idx}
-                layout
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: idx * 0.05 }}
-                onClick={() => setExpandedId(isExpanded ? null : entry.date + idx)}
+            {/* Sort Buttons */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => toggleSort('date')}
                 className={cn(
-                  "group relative flex flex-col p-4 rounded-2xl border transition-all shadow-sm cursor-pointer",
-                  (idx === 0 && sortField === 'date' && sortOrder === 'desc')
-                    ? "bg-natural-screen border-natural-accent/30 ring-1 ring-natural-accent/5 shadow-md" 
-                    : "bg-white border-natural-border",
-                  isExpanded && "ring-2 ring-natural-accent ring-offset-2"
+                  'min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-between',
+                  sortField === 'date'
+                    ? 'bg-natural-text text-white border-natural-text'
+                    : 'bg-white text-natural-muted border-natural-border'
                 )}
               >
-                {(idx === 0 && sortField === 'date' && sortOrder === 'desc') && (
-                  <div className="absolute -top-2 left-6 px-2 py-0.5 bg-natural-accent text-white text-[8px] font-black uppercase tracking-widest rounded-full shadow-sm z-10">
-                    Latest Action
-                  </div>
-                )}
-                
-                <div className="flex items-center justify-between w-full">
-                  <div className="flex items-center gap-4 flex-1 min-w-0">
-                    <div className={cn(
-                      "w-2.5 h-2.5 rounded-full shrink-0 shadow-sm transition-opacity",
-                      entry.type === 'IN' ? "bg-emerald-500" :
-                      entry.type === 'OUT' ? "bg-red-500" :
-                      "bg-blue-500",
-                      (idx === 0 && sortField === 'date' && sortOrder === 'desc') && "animate-pulse"
-                    )} />
-                    <div className="min-w-0">
-                      <div className={cn(
-                        "font-bold truncate tracking-tight transition-colors flex items-center gap-2",
-                        (idx === 0 && sortField === 'date' && sortOrder === 'desc') ? "text-natural-accent" : "text-natural-text"
-                      )}>
-                        {entry.name}
-                        <span className={cn(
-                          "px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-widest leading-none",
-                          entry.type === 'IN' 
-                            ? "bg-emerald-100 text-emerald-700 border border-emerald-200" 
-                            : entry.type === 'OUT'
-                            ? "bg-red-100 text-red-700 border border-red-200"
-                            : "bg-blue-100 text-blue-700 border border-blue-200"
-                        )}>
-                          {entry.type === 'AUDIT' ? 'AUDIT' : entry.type || 'IN'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-natural-muted flex items-center flex-wrap gap-2 mt-0.5 font-black uppercase tracking-wider">
-                        <span>{entry.barcode}</span>
-                        <span className="text-natural-border">•</span>
-                        <span>{new Date(entry.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                        {entry.location && (
-                          <>
-                            <span className="text-natural-border">•</span>
-                            <span className="inline-flex items-center gap-1 text-natural-accent font-black">
-                              <MapPin className="w-2.5 h-2.5" />
-                              {entry.location}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right ml-4">
-                    <div className={cn(
-                      "text-xl font-black leading-none tabular-nums tracking-tighter",
-                      entry.type === 'IN' ? "text-emerald-600" :
-                      entry.type === 'OUT' ? "text-red-500" :
-                      "text-blue-600"
-                    )}>
-                      {entry.type === 'IN' ? '+' : entry.type === 'OUT' ? '-' : ''}{entry.quantity}
-                    </div>
-                    <div className="text-[10px] font-black text-natural-muted uppercase tracking-widest mt-0.5">{entry.uom}</div>
-                  </div>
-                </div>
-
-                <AnimatePresence>
-                  {isExpanded && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      className="overflow-hidden"
-                    >
-                      <div className="mt-4 pt-4 border-t border-natural-border/50 grid grid-cols-2 gap-4">
-                        <div className="space-y-1">
-                          <span className="text-[10px] font-black text-natural-muted uppercase tracking-widest">Category</span>
-                          <p className="text-[11px] font-bold text-natural-text uppercase leading-tight">
-                            {entry.category || 'NO CATEGORY'}
-                          </p>
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[10px] font-black text-natural-muted uppercase tracking-widest">Entry Type</span>
-                          <p className="text-[11px] font-bold text-natural-text uppercase leading-tight">
-                            {entry.type === 'IN' ? 'Stock Added' : entry.type === 'OUT' ? 'Stock Removed' : 'Manual Audit'}
-                          </p>
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[10px] font-black text-natural-muted uppercase tracking-widest">Unit of Measure</span>
-                          <p className="text-[11px] font-bold text-natural-text uppercase leading-tight">
-                            {entry.uom}
-                          </p>
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[10px] font-black text-natural-muted uppercase tracking-widest">Log Time</span>
-                          <p className="text-[11px] font-bold text-natural-text uppercase leading-tight">
-                            {new Date(entry.date).toLocaleString()}
-                          </p>
-                        </div>
-                        {entry.location && (
-                          <div className="space-y-1">
-                            <span className="text-[10px] font-black text-natural-muted uppercase tracking-widest">Location</span>
-                            <p className="text-[11px] font-bold text-natural-accent uppercase leading-tight flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5" />
-                              {entry.location}
-                            </p>
-                          </div>
-                        )}
-                        {entry.remarks && (
-                          <div className="col-span-2 space-y-1 bg-natural-bg/50 p-3 rounded-xl border border-natural-border/30">
-                            <span className="text-[10px] font-black text-natural-muted uppercase tracking-widest flex items-center gap-2">
-                              <ClipboardCheck className="w-3.5 h-3.5" />
-                              Operator Remarks
-                            </span>
-                            <p className="text-[11px] font-medium text-natural-text leading-relaxed italic">
-                              "{entry.remarks}"
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </motion.div>
+                <span className="flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4" />
+                  {t.sortNewest}
+                </span>
+                <ArrowUpDown
+                  className={cn(
+                    'w-4 h-4 transition-transform',
+                    sortField === 'date' && sortOrder === 'asc' && 'rotate-180'
                   )}
-                </AnimatePresence>
-              </motion.div>
-            );
-          })
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSort('quantity')}
+                className={cn(
+                  'min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-between',
+                  sortField === 'quantity'
+                    ? 'bg-natural-text text-white border-natural-text'
+                    : 'bg-white text-natural-muted border-natural-border'
+                )}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Hash className="w-4 h-4" />
+                  {t.sortQty}
+                </span>
+                <ArrowUpDown
+                  className={cn(
+                    'w-4 h-4 transition-transform',
+                    sortField === 'quantity' && sortOrder === 'asc' && 'rotate-180'
+                  )}
+                />
+              </button>
+            </div>
+          </div>
         )}
-        </div>
-      </>
-    ) : (
-          <div className="space-y-5">
-            {/* IN DAILY WEEKLY MONTHLY REPORT FEATURE & TODAY SUMMARY CARD */}
-            <div className="bg-white p-5 rounded-3xl border border-natural-border shadow-sm space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-zinc-100 pb-3">
-                <div className="space-y-1">
-                  <h3 className="text-xs font-black text-natural-text uppercase tracking-[0.2em] flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-natural-accent" />
-                    Activity Reports
-                  </h3>
-                  <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider">
-                    Analyze periodic throughput & audit activity
-                  </p>
-                </div>
 
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
-                  {/* Period Switcher Toggles */}
-                  <div className="flex bg-zinc-100 p-1 rounded-xl border border-zinc-200/50 font-bold shadow-inner self-start sm:self-auto w-full sm:w-auto">
-                    {(['daily', 'weekly', 'monthly'] as const).map((period) => (
-                      <button
-                        key={period}
-                        onClick={() => setReportPeriod(period)}
-                        className={cn(
-                          "flex-1 sm:flex-initial px-3 py-1.5 text-[9px] font-black uppercase tracking-wider rounded-lg transition-all",
-                          reportPeriod === period
-                            ? "bg-white text-natural-accent shadow-sm"
-                            : "text-zinc-500 hover:text-zinc-800"
-                        )}
-                      >
-                        {period === 'daily' ? 'Today' : period === 'weekly' ? 'Weekly' : 'Monthly'}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Excel Export Button for Report */}
-                  <button
-                    onClick={() => handleExportCSV('report')}
-                    className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white py-1.5 px-3.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all shadow-md w-full sm:w-auto"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Export Report (Excel)
-                  </button>
-                </div>
-              </div>
-
-              {/* Today's KPI Metric Banner */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                {/* Total Items Moved Card - Emphasized */}
-                <div className="col-span-1 sm:col-span-2 bg-gradient-to-br from-zinc-900 to-zinc-800 text-white rounded-2xl p-5 border border-zinc-800 shadow-md relative overflow-hidden flex flex-col justify-between min-h-[120px]">
-                  <div className="absolute right-[-15px] bottom-[-15px] text-zinc-700 opacity-20 pointer-events-none">
-                    <Activity className="w-32 h-32" />
-                  </div>
-                  <div>
-                    <span className="text-[8px] font-black bg-white/10 text-white border border-white/10 rounded px-2 py-0.5 uppercase tracking-widest inline-block mb-1.5">
-                      {reportPeriod === 'daily' ? 'Today' : reportPeriod === 'weekly' ? 'Last 7 Days' : 'Last 30 Days'} Vol
-                    </span>
-                    <h4 className="text-[10px] font-black text-zinc-400 uppercase tracking-widest leading-none">
-                      Total Items Moved
-                    </h4>
-                  </div>
-                  <div className="mt-2 flex items-baseline gap-2">
-                    <span className="text-4xl font-black tracking-tighter tabular-nums text-white">
-                      {reportStats[reportPeriod].totalMoved}
-                    </span>
-                    <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">
-                      Units Moved
-                    </span>
-                  </div>
-                </div>
-
-                {/* Sub-counts grids */}
-                <div className="bg-emerald-50/40 border border-emerald-100/40 rounded-2xl p-4 flex flex-col justify-between">
-                  <div>
-                    <span className="text-[9px] font-black text-emerald-700/60 uppercase tracking-widest leading-none flex items-center gap-1.5 mb-2">
-                      <TrendingUp className="w-3 h-3 text-emerald-600" />
-                      Inbound Volume
-                    </span>
-                    <p className="text-[8px] font-bold text-zinc-400 uppercase tracking-wider leading-none">
-                      Total stock put-in
-                    </p>
-                  </div>
-                  <div className="mt-3">
-                    <span className="text-2xl font-black text-emerald-600 tabular-nums">
-                      +{reportStats[reportPeriod].in}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bg-red-50/40 border border-red-100/40 rounded-2xl p-4 flex flex-col justify-between">
-                  <div>
-                    <span className="text-[9px] font-black text-red-700/60 uppercase tracking-widest leading-none flex items-center gap-1.5 mb-2">
-                      <TrendingDown className="w-3 h-3 text-red-600" />
-                      Outbound Volume
-                    </span>
-                    <p className="text-[8px] font-bold text-zinc-400 uppercase tracking-wider leading-none">
-                      Total stock taken-out
-                    </p>
-                  </div>
-                  <div className="mt-3">
-                    <span className="text-2xl font-black text-red-500 tabular-nums">
-                      -{reportStats[reportPeriod].out}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Progress Bar showing throughput distribution */}
-              {reportStats[reportPeriod].totalMoved > 0 ? (
-                <div className="bg-zinc-50 border border-zinc-200/30 rounded-2xl p-3.5 space-y-2">
-                  <div className="flex justify-between items-center text-[8px] font-extrabold text-zinc-500 uppercase tracking-wider">
-                    <span>Inbound Focus ({Math.round((reportStats[reportPeriod].in / reportStats[reportPeriod].totalMoved) * 100)}%)</span>
-                    <span>Outbound Focus ({Math.round((reportStats[reportPeriod].out / reportStats[reportPeriod].totalMoved) * 100)}%)</span>
-                  </div>
-                  <div className="w-full h-2.5 bg-zinc-200 rounded-full overflow-hidden flex">
-                    <div 
-                      className="bg-emerald-500 h-full transition-all duration-500" 
-                      style={{ width: `${(reportStats[reportPeriod].in / reportStats[reportPeriod].totalMoved) * 100}%` }}
-                    />
-                    <div 
-                      className="bg-red-500 h-full transition-all duration-500" 
-                      style={{ width: `${(reportStats[reportPeriod].out / reportStats[reportPeriod].totalMoved) * 100}%` }}
-                    />
-                  </div>
-                  <div className="flex justify-between items-center text-[8px] font-bold uppercase tracking-wider pt-1 text-zinc-400">
-                    <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 block" /> Put-in</span>
-                    <span>Audit logs: {reportStats[reportPeriod].audit}</span>
-                    <span className="flex items-center gap-1">Take-out <span className="w-1.5 h-1.5 rounded-full bg-red-500 block" /></span>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-center py-3 bg-zinc-50 border border-zinc-200/30 rounded-2xl">
-                  <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">
-                    No items moved during {reportPeriod === 'daily' ? 'today' : reportPeriod === 'weekly' ? 'this week' : 'this month'}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Visual Movement Analytics Dashboard */}
-            {stockSummary.length > 0 && (
-              <div className="space-y-4 p-4 sm:p-5 bg-gradient-to-br from-zinc-50 to-zinc-100/30 rounded-3xl border border-zinc-200/50 shadow-sm animate-in fade-in duration-300">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-zinc-200/50 pb-3">
-                  <div>
-                    <h3 className="text-xs font-black text-natural-text uppercase tracking-[0.2em] flex items-center gap-2 leading-none">
-                      <BarChart2 className="w-4 h-4 text-natural-accent" />
-                      Flow Logistics Dashboard
-                    </h3>
-                    <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider mt-1.5">
-                      Visualizing highest volume item velocities for bottleneck analysis
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 text-[8px] font-black uppercase tracking-wider rounded-lg border border-emerald-100">
-                      <TrendingUp className="w-2.5 h-2.5 animate-bounce" />
-                      Inbound Active
-                    </span>
-                    <span className="flex items-center gap-1 px-2.5 py-1 bg-red-50 text-red-700 text-[8px] font-black uppercase tracking-wider rounded-lg border border-red-100">
-                      <TrendingDown className="w-2.5 h-2.5" />
-                      Outbound Active
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Top 5 IN Movement Chart */}
-                  <div className="bg-white p-4 rounded-2xl border border-zinc-100 shadow-sm flex flex-col justify-between">
-                    <div className="mb-3">
-                      <span className="text-[9px] font-black text-emerald-600 uppercase tracking-widest flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        Top 5 Highest Put-In Volume
-                      </span>
-                    </div>
-
-                    {topInMoving.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center p-8 bg-zinc-50 border border-zinc-100 rounded-xl min-h-[220px]">
-                        <Activity className="w-8 h-8 text-zinc-200 mb-2" />
-                        <p className="text-[9px] font-black text-zinc-400 uppercase tracking-widest text-center">
-                          No inbound transactions registered yet
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="w-full h-[220px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={topInMoving} margin={{ top: 10, right: 10, left: -25, bottom: 5 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" vertical={false} />
-                            <XAxis
-                              dataKey="name"
-                              tick={{ fill: '#71717a', fontSize: 8, fontWeight: 'bold' }}
-                              axisLine={false}
-                              tickLine={false}
-                            />
-                            <YAxis
-                              tick={{ fill: '#71717a', fontSize: 8, fontWeight: 'bold' }}
-                              axisLine={false}
-                              tickLine={false}
-                            />
-                            <Tooltip content={<CustomTooltip />} cursor={{ fill: '#f4f4f5', opacity: 0.5 }} />
-                            <Bar dataKey="quantity" fill="#10b981" radius={[4, 4, 0, 0]} barSize={24}>
-                              {topInMoving.map((_entry, index) => (
-                                <Cell key={`cell-in-${index}`} fill="url(#inGradient)" />
-                              ))}
-                            </Bar>
-                            <defs>
-                              <linearGradient id="inGradient" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#10b981" stopOpacity={0.85}/>
-                                <stop offset="95%" stopColor="#059669" stopOpacity={0.95}/>
-                              </linearGradient>
-                            </defs>
-                          </BarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Top 5 OUT Movement Chart */}
-                  <div className="bg-white p-4 rounded-2xl border border-zinc-100 shadow-sm flex flex-col justify-between">
-                    <div className="mb-3">
-                      <span className="text-[9px] font-black text-red-600 uppercase tracking-widest flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                        Top 5 Highest Take-Out Volume
-                      </span>
-                    </div>
-
-                    {topOutMoving.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center p-8 bg-zinc-50 border border-zinc-100 rounded-xl min-h-[220px]">
-                        <Activity className="w-8 h-8 text-zinc-200 mb-2" />
-                        <p className="text-[9px] font-black text-zinc-400 uppercase tracking-widest text-center">
-                          No outbound transactions registered yet
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="w-full h-[220px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={topOutMoving} margin={{ top: 10, right: 10, left: -25, bottom: 5 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" vertical={false} />
-                            <XAxis
-                              dataKey="name"
-                              tick={{ fill: '#71717a', fontSize: 8, fontWeight: 'bold' }}
-                              axisLine={false}
-                              tickLine={false}
-                            />
-                            <YAxis
-                              tick={{ fill: '#71717a', fontSize: 8, fontWeight: 'bold' }}
-                              axisLine={false}
-                              tickLine={false}
-                            />
-                            <Tooltip content={<CustomTooltip />} cursor={{ fill: '#f4f4f5', opacity: 0.5 }} />
-                            <Bar dataKey="quantity" fill="#ef4444" radius={[4, 4, 0, 0]} barSize={24}>
-                              {topOutMoving.map((_entry, index) => (
-                                <Cell key={`cell-out-${index}`} fill="url(#outGradient)" />
-                              ))}
-                            </Bar>
-                            <defs>
-                              <linearGradient id="outGradient" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.85}/>
-                                <stop offset="95%" stopColor="#dc2626" stopOpacity={0.95}/>
-                              </linearGradient>
-                            </defs>
-                          </BarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
+        {/* Entries List */}
+        {entries.length === 0 ? (
+          <div className="bg-white border border-dashed border-natural-border rounded-3xl p-10 text-center space-y-3">
+            <p className="text-base font-bold text-natural-text">
+              {t.noEntriesTitle}
+            </p>
+            <p className="text-sm text-natural-muted">{t.noEntriesHelp}</p>
+            {onGoToEntry && (
+              <button
+                type="button"
+                onClick={onGoToEntry}
+                className="min-h-[46px] px-5 rounded-xl bg-natural-accent text-white text-sm font-bold"
+              >
+                {t.navEntry}
+              </button>
             )}
+          </div>
+        ) : filteredAndSortedEntries.length === 0 ? (
+          <div className="bg-white border border-natural-border rounded-3xl p-8 text-center space-y-3">
+            <p className="text-sm font-bold text-natural-text">
+              {t.noMatchesTitle}
+            </p>
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="min-h-[42px] px-4 rounded-xl bg-natural-bg text-xs font-bold text-natural-text"
+            >
+              {t.clearAll}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredAndSortedEntries.map((entry, idx) => {
+              const rowKey = `${entry.id || entry.date}-${idx}`;
+              const isExpanded = expandedId === rowKey;
+              const isLatest =
+                idx === 0 && sortField === 'date' && sortOrder === 'desc';
 
-            {/* Balanced Multiple Stock Dashboard Headers & Actions */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-r from-zinc-50 to-zinc-100/40 p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-zinc-200/50 shadow-sm">
-              <div className="space-y-1">
-                <h3 className="text-xs font-black text-natural-text uppercase tracking-[0.2em] flex items-center gap-2">
-                  <Box className="w-4 h-4 text-natural-accent" />
-                  Multiple Stock Dashboard
-                </h3>
-                <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider leading-none">
-                  Track individual item distributions across distinct locations
-                </p>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
-                {/* Group Toggles */}
-                <div className="flex bg-zinc-200/60 p-1 rounded-2xl border border-zinc-300/30 font-bold shadow-inner w-full sm:w-auto">
-                  <button
-                    onClick={() => setSummaryTab('item')}
-                    className={cn(
-                      "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 text-[9px] font-black uppercase tracking-wider rounded-xl transition-all",
-                      summaryTab === 'item' ? "bg-white text-natural-accent shadow-sm" : "text-zinc-500 hover:text-zinc-800"
-                    )}
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    By Item
-                  </button>
-                  <button
-                    onClick={() => setSummaryTab('location')}
-                    className={cn(
-                      "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 text-[9px] font-black uppercase tracking-wider rounded-xl transition-all",
-                      summaryTab === 'location' ? "bg-white text-natural-accent shadow-sm" : "text-zinc-500 hover:text-zinc-800"
-                    )}
-                  >
-                    <MapPin className="w-3.5 h-3.5" />
-                    By Location
-                  </button>
-                </div>
-
-                {/* Excel Export Button */}
-                <button
-                  onClick={() => handleExportCSV('balance')}
-                  className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white py-2.5 px-4 rounded-2xl text-[9px] font-black uppercase tracking-wider transition-all shadow-sm w-full sm:w-auto"
+              return (
+                <div
+                  key={rowKey}
+                  className={cn(
+                    'bg-white border rounded-2xl overflow-hidden transition-colors',
+                    isLatest
+                      ? 'border-natural-accent ring-1 ring-natural-accent/20'
+                      : 'border-natural-border'
+                  )}
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  Export Balance (Excel)
-                </button>
-              </div>
-            </div>
-
-            {stockSummary.length === 0 ? (
-              <div className="text-center py-20 bg-white/50 rounded-[32px] border-2 border-dashed border-natural-border">
-                <Box className="w-12 h-12 text-natural-muted/20 mx-auto mb-4" />
-                <p className="text-natural-muted font-black text-xs uppercase tracking-widest">No stock data available</p>
-              </div>
-            ) : summaryTab === 'item' ? (
-              /* GROUP BY ITEM VIEW */
-              <div className="grid grid-cols-1 gap-3.5">
-                {parsedStockData.items.map((item, idx) => {
-                  const hasAllocations = Object.keys(item.locations).length > 0;
-                  return (
-                    <motion.div
-                      key={item.barcode}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: idx * 0.04 }}
-                      className="bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-natural-border shadow-sm hover:border-natural-accent transition-all group"
-                    >
-                      <div className="flex justify-between items-start mb-4">
-                        <div className="min-w-0 pr-2">
-                          <span className="px-2.5 py-0.5 bg-zinc-100 text-zinc-500 text-[8px] font-black uppercase tracking-wider rounded-md border border-zinc-200/50 inline-block mb-1.5">
-                            {item.category}
-                          </span>
-                          <h4 className="font-sans font-black text-natural-text truncate uppercase tracking-tight text-base sm:text-lg leading-none mb-1">
-                            {item.name}
-                          </h4>
-                          <div className="text-[10px] font-black text-natural-muted uppercase tracking-[0.2em]">
-                            {item.barcode}
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className={cn(
-                            "text-2xl sm:text-3xl font-black tabular-nums tracking-tighter leading-none",
-                            item.netStock > 0 ? "text-emerald-600" : item.netStock < 0 ? "text-red-500" : "text-natural-text"
-                          )}>
-                            {item.netStock}
-                            <span className="text-xs ml-1 opacity-55 font-black uppercase">{item.uom}</span>
-                          </div>
-                          <div className="text-[9px] font-black text-natural-muted uppercase tracking-widest mt-1">Available</div>
-                        </div>
-                      </div>
-
-                      {/* Cumulative Total Info */}
-                      <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-                        <div className="bg-emerald-50/40 rounded-xl p-2 text-center border border-emerald-100/40">
-                          <div className="text-[8px] font-black text-emerald-700/60 uppercase tracking-widest mb-0.5">Total Recv</div>
-                          <div className="text-[11px] sm:text-xs font-black text-emerald-600 tabular-nums">{item.in}</div>
-                        </div>
-                        <div className="bg-red-50/40 rounded-xl p-2 text-center border border-red-100/40">
-                          <div className="text-[8px] font-black text-red-700/60 uppercase tracking-widest mb-0.5">Total Sent</div>
-                          <div className="text-[11px] sm:text-xs font-black text-red-500 tabular-nums">{item.out}</div>
-                        </div>
-                        <div className="bg-blue-50/40 rounded-xl p-2 text-center border border-blue-100/40">
-                          <div className="text-[8px] font-black text-blue-700/60 uppercase tracking-widest mb-0.5">Last Audit</div>
-                          <div className="text-[11px] sm:text-xs font-black text-blue-600 tabular-nums">
-                            {item.lastAudit !== null ? item.lastAudit : '—'}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Item Location Allocation Map */}
-                      {hasAllocations && (
-                        <div className="mt-4 pt-4 border-t border-zinc-100 space-y-2">
-                          <div className="text-[9px] font-black text-zinc-400 uppercase tracking-[0.15em] leading-none flex items-center gap-1 mb-2.5">
-                            <MapPin className="w-3 h-3 text-natural-accent" />
-                            Stock Distribution by Location Zone
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {(Object.values(item.locations) as ItemStockAllocation[]).map((loc) => (
-                              <div 
-                                key={loc.locationName} 
-                                className="flex justify-between items-center bg-zinc-50 hover:bg-zinc-100/40 border border-zinc-200/40 px-3 py-2.5 rounded-xl text-[10px] font-bold transition-all"
-                              >
-                                <span className="text-zinc-600 uppercase tracking-widest flex items-center gap-1.5 font-black leading-none">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-natural-accent animate-ping" />
-                                  {loc.locationName}
-                                </span>
-                                <span className={cn(
-                                  "font-black tracking-tight px-2 py-0.5 rounded-lg border",
-                                  loc.net > 0 
-                                    ? "text-emerald-700 bg-emerald-50 border-emerald-100" 
-                                    : loc.net < 0 
-                                      ? "text-red-700 bg-red-50 border-red-100" 
-                                      : "text-zinc-500 bg-zinc-100/60 border-zinc-200"
-                                )}>
-                                  {loc.net > 0 ? `+${loc.net}` : loc.net} <span className="text-[8px] opacity-75">{item.uom}</span>
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </motion.div>
-                  );
-                })}
-              </div>
-            ) : (
-              /* GROUP BY LOCATION VIEW */
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {parsedStockData.locations.map((loc, idx) => (
-                  <motion.div
-                    key={loc.locationName}
-                    initial={{ opacity: 0, scale: 0.98 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: idx * 0.04 }}
-                    className="bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-natural-border shadow-sm flex flex-col justify-between hover:border-natural-accent transition-all"
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(isExpanded ? null : rowKey)}
+                    className="w-full p-3.5 text-left flex items-center justify-between gap-3 active:bg-natural-screen"
                   >
-                    <div>
-                      {/* Location Identifier Card Header */}
-                      <div className="flex justify-between items-start pb-3 border-b border-zinc-100 mb-3.5">
-                        <div className="min-w-0 pr-2">
-                          <span className="text-[8px] font-black bg-blue-50 text-blue-700 border border-blue-100 rounded px-2 py-0.5 uppercase tracking-widest inline-block mb-1">
-                            Storage Area Coordinates
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <span
+                        className={cn(
+                          'w-2.5 h-2.5 rounded-full mt-2 shrink-0',
+                          entry.type === 'IN'
+                            ? 'bg-emerald-600'
+                            : entry.type === 'OUT'
+                              ? 'bg-red-600'
+                              : 'bg-blue-600'
+                        )}
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-bold text-natural-text leading-snug break-words">
+                            {entry.name}
                           </span>
-                          <h4 className="font-black text-natural-text text-sm sm:text-base uppercase tracking-widest flex items-center gap-1.5 leading-none">
-                            <MapPin className="w-4 h-4 text-natural-accent animate-pulse" />
-                            {loc.locationName}
-                          </h4>
+                          {isLatest && (
+                            <span className="text-[11px] font-bold text-natural-accent bg-natural-accent/10 px-1.5 py-0.5 rounded">
+                              {t.latestTag}
+                            </span>
+                          )}
                         </div>
-                        <div className="text-right shrink-0">
-                          <span className="text-[9px] sm:text-xs font-black bg-zinc-100 text-zinc-650 px-2 sm:px-2.5 py-1 rounded-full uppercase tracking-wider">
-                            {loc.uniqueItemsCount} {loc.uniqueItemsCount === 1 ? 'Item' : 'Items'}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-natural-muted">
+                          <span
+                            className={cn(
+                              'font-bold',
+                              entry.type === 'IN'
+                                ? 'text-emerald-700'
+                                : entry.type === 'OUT'
+                                  ? 'text-red-700'
+                                  : 'text-blue-700'
+                            )}
+                          >
+                            {entry.type === 'IN'
+                              ? t.inLabel
+                              : entry.type === 'OUT'
+                                ? t.outLabel
+                                : t.auditLabel}
                           </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">
+                            {new Date(entry.date).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                          {entry.location && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono font-bold text-natural-accent inline-flex items-center gap-0.5">
+                                <MapPin className="w-3 h-3" />
+                                {entry.location}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
+                    </div>
 
-                      {/* Storage Allocation Table / List - Compact scroll boundaries */}
-                      <div className="max-h-[190px] overflow-y-auto pr-1 divide-y divide-zinc-100/70 border-b border-zinc-100/50 mb-4 pb-2 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:bg-zinc-200 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent">
-                        {loc.items.map((subItem) => (
-                          <div key={subItem.barcode} className="flex justify-between items-center py-2 hover:bg-zinc-50/50 px-1 rounded-lg transition-colors">
-                            <div className="min-w-0 pr-3">
-                              <p className="text-xs text-natural-text uppercase font-black truncate">{subItem.name}</p>
-                              <p className="text-[8px] font-black text-natural-muted uppercase tracking-widest mt-0.5">{subItem.barcode}</p>
+                    <div className="text-right shrink-0 flex items-center gap-2">
+                      <div>
+                        <div
+                          className={cn(
+                            'font-mono text-xl font-bold leading-none tabular-nums',
+                            entry.type === 'IN'
+                              ? 'text-emerald-700'
+                              : entry.type === 'OUT'
+                                ? 'text-red-700'
+                                : 'text-blue-700'
+                          )}
+                        >
+                          {entry.type === 'IN'
+                            ? '+'
+                            : entry.type === 'OUT'
+                              ? '-'
+                              : '='}
+                          {entry.quantity}
+                        </div>
+                        <div className="text-xs text-natural-muted mt-0.5">
+                          {entry.uom}
+                        </div>
+                      </div>
+                      <ChevronDown
+                        className={cn(
+                          'w-4 h-4 text-natural-muted transition-transform',
+                          isExpanded && 'rotate-180'
+                        )}
+                      />
+                    </div>
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {isExpanded && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        className="overflow-hidden border-t border-natural-border/70 bg-natural-screen"
+                      >
+                        <div className="p-3.5 grid grid-cols-2 gap-3 text-xs">
+                          <div>
+                            <div className="text-natural-muted font-semibold">
+                              {t.detailGroup}
                             </div>
-                            <div className="text-right shrink-0">
-                              <span className={cn(
-                                "text-[11px] sm:text-xs font-black px-2 py-1 rounded-lg border inline-block select-all cursor-copy",
-                                subItem.netStock > 0 
-                                  ? "bg-emerald-50 text-emerald-700 border-emerald-100" 
-                                  : subItem.netStock < 0 
-                                    ? "bg-red-50 text-red-700 border-red-100" 
-                                    : "bg-zinc-50 text-zinc-500 border-zinc-200"
-                              )}>
-                                {subItem.netStock > 0 ? `+${subItem.netStock}` : subItem.netStock} <span className="text-[8px] uppercase tracking-wider font-extrabold">{subItem.uom}</span>
-                              </span>
+                            <div className="font-bold text-natural-text mt-0.5">
+                              {entry.category || 'General'}
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Aggregate volume diagnostics for location */}
-                    <div className="grid grid-cols-2 gap-2 bg-zinc-50 p-2.5 rounded-2xl border border-zinc-200/40">
-                      <div className="text-center">
-                        <span className="text-[8px] font-black text-emerald-700/60 uppercase tracking-widest block mb-0.5">Recv (IN)</span>
-                        <span className="text-xs font-black text-emerald-600 font-mono">{loc.totalIn}</span>
-                      </div>
-                      <div className="text-center">
-                        <span className="text-[8px] font-black text-red-700/60 uppercase tracking-widest block mb-0.5">Sent (OUT)</span>
-                        <span className="text-xs font-black text-red-500 font-mono">{loc.totalOut}</span>
-                      </div>
-                    </div>
-                  </motion.div>
-                ))}
-              </div>
-            )}
+                          <div>
+                            <div className="text-natural-muted font-semibold">
+                              {t.detailType}
+                            </div>
+                            <div className="font-bold text-natural-text mt-0.5">
+                              {entry.type === 'IN'
+                                ? t.typeInFull
+                                : entry.type === 'OUT'
+                                  ? t.typeOutFull
+                                  : t.typeAuditFull}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-natural-muted font-semibold">
+                              {t.detailTime}
+                            </div>
+                            <div className="font-mono font-semibold text-natural-text mt-0.5">
+                              {new Date(entry.date).toLocaleString()}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-natural-muted font-semibold">
+                              {t.detailPlace}
+                            </div>
+                            <div className="font-mono font-bold text-natural-accent mt-0.5">
+                              {entry.location || t.unassigned}
+                            </div>
+                          </div>
+                          {entry.remarks && (
+                            <div className="col-span-2 bg-white border border-natural-border rounded-xl p-2.5 flex items-start gap-2">
+                              <ClipboardCheck className="w-4 h-4 text-natural-muted shrink-0 mt-0.5" />
+                              <div>
+                                <div className="text-natural-muted font-semibold">
+                                  {t.detailNote}
+                                </div>
+                                <div className="text-natural-text font-medium mt-0.5">
+                                  {entry.remarks}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
+    );
+  }
+
+  // mode === 'summary' (All Stock & Report Tab)
+  const activePeriod = reportStats[reportPeriod];
+
+  return (
+    <div className="space-y-4">
+      {/* Work Report Card */}
+      <section className="bg-white border border-natural-border rounded-3xl p-4 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-natural-text flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-natural-accent" />
+            {t.reportTitle}
+          </h2>
+          <button
+            type="button"
+            onClick={() => handleExportCSV('report')}
+            className="min-h-[40px] px-3 rounded-xl bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {t.exportReport}
+          </button>
+        </div>
+
+        {/* Period Switcher */}
+        <div className="grid grid-cols-3 gap-1 bg-natural-bg p-1 rounded-2xl">
+          {([
+            { id: 'daily', label: t.today },
+            { id: 'weekly', label: t.week },
+            { id: 'monthly', label: t.month },
+          ] as const).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setReportPeriod(p.id)}
+              className={cn(
+                'min-h-[42px] rounded-xl text-xs font-bold transition-colors',
+                reportPeriod === p.id
+                  ? 'bg-white text-natural-text shadow-sm'
+                  : 'text-natural-muted'
+              )}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Total Moved Card */}
+        <div className="bg-natural-text text-white rounded-2xl p-4 flex items-baseline justify-between gap-3">
+          <div>
+            <div className="text-xs text-white/75 font-semibold">
+              {t.totalMoved}
+            </div>
+            <div className="font-mono text-3xl font-bold tabular-nums mt-0.5">
+              {activePeriod.totalMoved.toLocaleString()}
+              <span className="font-sans text-sm font-normal text-white/75 ml-1.5">
+                {t.unitsLabel}
+              </span>
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-xs text-white/75 font-semibold">
+              {t.checksDone}
+            </div>
+            <div className="font-mono text-2xl font-bold tabular-nums mt-0.5">
+              {activePeriod.audit}
+            </div>
+          </div>
+        </div>
+
+        {/* In / Out Bar */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
+            <div className="text-xs font-bold text-emerald-800">{t.totalIn}</div>
+            <div className="font-mono text-2xl font-bold text-emerald-900 tabular-nums mt-0.5">
+              +{activePeriod.in.toLocaleString()}
+            </div>
+          </div>
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-3">
+            <div className="text-xs font-bold text-red-800">{t.totalOut}</div>
+            <div className="font-mono text-2xl font-bold text-red-900 tabular-nums mt-0.5">
+              -{activePeriod.out.toLocaleString()}
+            </div>
+          </div>
+        </div>
+
+        {activePeriod.totalMoved === 0 && (
+          <p className="text-xs text-center text-natural-muted">
+            {t.noMovePeriod}
+          </p>
+        )}
+      </section>
+
+      {/* Top 5 Added Chart */}
+      <section className="bg-white border border-natural-border rounded-3xl p-4 space-y-3">
+        <h3 className="text-sm font-extrabold text-natural-text flex items-center gap-2">
+          <TrendingUp className="w-4 h-4 text-emerald-700" />
+          {t.topInTitle}
+        </h3>
+        {topInMoving.length === 0 ? (
+          <p className="text-sm text-natural-muted text-center py-6">
+            {t.noInYet}
+          </p>
+        ) : (
+          <div className="h-48 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={topInMoving}
+                margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+              >
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke="#E2E2D8"
+                />
+                <XAxis
+                  dataKey="name"
+                  tick={{ fontSize: 11, fill: '#66665C' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fontSize: 11, fill: '#66665C' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar dataKey="quantity" fill="#047857" radius={[8, 8, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      {/* Top 5 Removed Chart */}
+      <section className="bg-white border border-natural-border rounded-3xl p-4 space-y-3">
+        <h3 className="text-sm font-extrabold text-natural-text flex items-center gap-2">
+          <TrendingDown className="w-4 h-4 text-red-700" />
+          {t.topOutTitle}
+        </h3>
+        {topOutMoving.length === 0 ? (
+          <p className="text-sm text-natural-muted text-center py-6">
+            {t.noOutYet}
+          </p>
+        ) : (
+          <div className="h-48 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={topOutMoving}
+                margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+              >
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke="#E2E2D8"
+                />
+                <XAxis
+                  dataKey="name"
+                  tick={{ fontSize: 11, fill: '#66665C' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fontSize: 11, fill: '#66665C' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar dataKey="quantity" fill="#B91C1C" radius={[8, 8, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      {/* Current Stock Section */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-natural-text flex items-center gap-2">
+            <Layers className="w-4 h-4 text-natural-accent" />
+            {t.stockTitle}
+          </h2>
+          {stockSummary.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleExportCSV('balance')}
+              className="min-h-[40px] px-3 rounded-xl bg-white border border-natural-border text-xs font-bold text-natural-text flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {t.exportBalance}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1 bg-natural-bg p-1 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => setSummaryTab('item')}
+            className={cn(
+              'min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5',
+              summaryTab === 'item'
+                ? 'bg-white text-natural-text shadow-sm'
+                : 'text-natural-muted'
+            )}
+          >
+            <Box className="w-4 h-4" />
+            {t.byItem}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSummaryTab('location')}
+            className={cn(
+              'min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5',
+              summaryTab === 'location'
+                ? 'bg-white text-natural-text shadow-sm'
+                : 'text-natural-muted'
+            )}
+          >
+            <MapPin className="w-4 h-4" />
+            {t.byPlace}
+          </button>
+        </div>
+
+        {stockSummary.length === 0 ? (
+          <div className="bg-white border border-dashed border-natural-border rounded-3xl p-8 text-center">
+            <p className="text-sm font-bold text-natural-muted">{t.noStockYet}</p>
+          </div>
+        ) : summaryTab === 'item' ? (
+          <div className="space-y-2.5">
+            {parsedStockData.items.map((item) => (
+              <div
+                key={item.barcode}
+                className="bg-white border border-natural-border rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-natural-text leading-snug break-words">
+                      {item.name}
+                    </div>
+                    <div className="text-xs font-mono text-natural-muted mt-0.5">
+                      {item.barcode}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-xs text-natural-muted font-semibold">
+                      {t.available}
+                    </div>
+                    <div className="font-mono text-2xl font-bold text-natural-text leading-none tabular-nums mt-0.5">
+                      {item.netStock}
+                    </div>
+                    <div className="text-xs text-natural-muted">{item.uom}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-natural-border/70 text-xs">
+                  <div>
+                    <div className="text-natural-muted">{t.totalIn}</div>
+                    <div className="font-mono font-bold text-emerald-700">
+                      +{item.in}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-natural-muted">{t.totalOut}</div>
+                    <div className="font-mono font-bold text-red-700">
+                      -{item.out}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-natural-muted">{t.lastCheck}</div>
+                    <div className="font-mono font-bold text-blue-700">
+                      {item.lastAudit !== null ? item.lastAudit : '-'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.values(item.locations) as ItemStockAllocation[]).map(
+                    (loc) => (
+                      <span
+                        key={loc.locationName}
+                        className="text-xs font-mono font-semibold bg-natural-screen border border-natural-border px-2 py-1 rounded-lg text-natural-text"
+                      >
+                        {loc.locationName}: {loc.net}
+                      </span>
+                    )
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {parsedStockData.locations.map((loc) => (
+              <div
+                key={loc.locationName}
+                className="bg-white border border-natural-border rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-9 h-9 rounded-xl bg-natural-accent/10 text-natural-accent flex items-center justify-center">
+                      <MapPin className="w-5 h-5" />
+                    </span>
+                    <div>
+                      <div className="font-mono text-base font-bold text-natural-text">
+                        {loc.locationName}
+                      </div>
+                      <div className="text-xs text-natural-muted">
+                        {loc.uniqueItemsCount}{' '}
+                        {loc.uniqueItemsCount === 1 ? t.itemHere : t.itemsHere}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right font-mono text-xs">
+                    <div className="font-bold text-emerald-700">
+                      +{loc.totalIn}
+                    </div>
+                    <div className="font-bold text-red-700">-{loc.totalOut}</div>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-natural-border/60 border-t border-natural-border/70">
+                  {loc.items.map((item) => (
+                    <div
+                      key={item.barcode}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-natural-text truncate">
+                          {item.name}
+                        </div>
+                        <div className="text-xs font-mono text-natural-muted">
+                          {item.barcode}
+                        </div>
+                      </div>
+                      <div className="font-mono text-base font-bold text-natural-text shrink-0">
+                        {item.netStock}{' '}
+                        <span className="font-sans text-xs font-normal text-natural-muted">
+                          {item.uom}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
