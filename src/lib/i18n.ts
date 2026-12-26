@@ -194,9 +194,4 @@ export const TEXT = {
   dashOverLimit: 'Over box limit (no restriction)',
   dashTapHint: 'Tap any rack to see items inside',
   dashNoMatch: 'No racks match your search',
-  scriptUpdateTitle: 'Update Sheet Script for Live Sync',
-  scriptUpdateDesc: 'Your connected Google Apps Script is using an older version that returns empty all-user stock (and only 5 rows). Update it once keeping the same link.',
-  scriptCopyBtn: 'Copy Updated Script',
-  scriptCopied: 'Script copied! Paste in Apps Script.',
-  scriptSteps: 'Extensions > Apps Script > Paste > Save > Deploy > Manage deployments > Edit > New version > Deploy',
 } as const;

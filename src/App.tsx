@@ -30,7 +30,6 @@ import LocationPicker from './components/LocationPicker';
 import TrainingGuide from './components/TrainingGuide';
 import { PRESET_LOCATIONS } from './lib/locations';
 import { Product, HistoryEntry, ApiResponse, PendingSync } from './types';
-import appsScriptCode from '../backend-script.gs?raw';
 
 const DEFAULT_PRODUCTS: Product[] = [];
 
@@ -114,7 +113,6 @@ export default function App() {
   });
   const [isRefreshingStock, setIsRefreshingStock] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [scriptNeedsUpdate, setScriptNeedsUpdate] = useState(false);
   const isPollingRef = useRef(false);
 
   useEffect(() => {
@@ -330,7 +328,6 @@ export default function App() {
           const hasAllSupport = Boolean(data.supportsAllHistory);
 
           if (hasAllSupport) {
-            setScriptNeedsUpdate(false);
             setAllHistory(mergeWithPending(normalized));
             if (currentUser) {
               const target = currentUser.trim().toLowerCase();
@@ -342,8 +339,6 @@ export default function App() {
             return { ok: true, supportsAllHistory: true };
           }
 
-          // Older Apps Script detected (returns [] when username is omitted and caps at 5 rows)
-          setScriptNeedsUpdate(true);
           if (normalized.length > 0) {
             setAllHistory(mergeWithPending(normalized));
           } else {
@@ -425,23 +420,6 @@ export default function App() {
     },
     [user, apiUrl, fetchHistory, fetchAllHistory, fetchProducts]
   );
-
-  const handleCopyUpdatedScript = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(appsScriptCode);
-      toast.success(t.scriptCopied);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = appsScriptCode;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      toast.success(t.scriptCopied);
-    }
-  }, []);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -1456,8 +1434,6 @@ export default function App() {
               presetLocations={PRESET_LOCATIONS}
               onRefresh={() => refreshLiveData({ silent: false, includeProducts: true })}
               isRefreshing={isRefreshingStock}
-              scriptNeedsUpdate={scriptNeedsUpdate}
-              onCopyScript={handleCopyUpdatedScript}
             />
           )}
         </main>

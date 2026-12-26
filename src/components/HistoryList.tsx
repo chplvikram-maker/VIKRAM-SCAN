@@ -18,8 +18,6 @@ import {
   ChevronDown,
   ClipboardCheck,
   RefreshCcw,
-  AlertTriangle,
-  Copy,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -81,8 +79,6 @@ interface HistoryListProps {
   presetLocations?: string[];
   onRefresh?: () => void;
   isRefreshing?: boolean;
-  scriptNeedsUpdate?: boolean;
-  onCopyScript?: () => void;
 }
 
 interface ItemStockAllocation {
@@ -144,8 +140,6 @@ export default function HistoryList({
   presetLocations = PRESET_LOCATIONS,
   onRefresh,
   isRefreshing = false,
-  scriptNeedsUpdate = false,
-  onCopyScript,
 }: HistoryListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('date');
@@ -1285,35 +1279,6 @@ export default function HistoryList({
 
   return (
     <div className="space-y-4">
-      {scriptNeedsUpdate && (
-        <section className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2.5">
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-            <div className="min-w-0 space-y-1">
-              <h3 className="text-sm font-extrabold text-amber-950">
-                {t.scriptUpdateTitle}
-              </h3>
-              <p className="text-xs text-amber-900 leading-relaxed">
-                {t.scriptUpdateDesc}
-              </p>
-              <p className="text-[11px] font-semibold text-amber-800">
-                {t.scriptSteps}
-              </p>
-            </div>
-          </div>
-          {onCopyScript && (
-            <button
-              type="button"
-              onClick={onCopyScript}
-              className="w-full min-h-[42px] rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.99]"
-            >
-              <Copy className="w-4 h-4" />
-              {t.scriptCopyBtn}
-            </button>
-          )}
-        </section>
-      )}
-
       {/* Color-Coded Rack Space Map Dashboard */}
       <section className="bg-white border border-natural-border rounded-3xl p-4 space-y-3.5">
         <div className="flex items-start justify-between gap-2">
