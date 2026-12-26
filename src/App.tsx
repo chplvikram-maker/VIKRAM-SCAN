@@ -88,11 +88,17 @@ export default function App() {
     localStorage.setItem('inventory_history', JSON.stringify(history));
   }, [history]);
 
+  const DEFAULT_SHEETS_API_URL =
+    'https://script.google.com/macros/s/AKfycbyngCUBQ7IQRSwXnpBwefOBrGcV2d2wW0j4Ot26_o-nNyMaZGsdIiF2IbsA2r8yIxTk/exec';
+
   const [apiUrl, setApiUrl] = useState<string>(() => {
     const saved = localStorage.getItem('VITE_SHEETS_API_URL');
-    if (saved) return saved;
+    if (saved && saved.startsWith('https://script.google.com')) return saved.trim();
     const envValue = import.meta.env.VITE_SHEETS_API_URL;
-    return envValue && !envValue.includes('...') ? envValue.trim() : '';
+    if (envValue && !envValue.includes('...') && envValue.trim().startsWith('https://script.google.com')) {
+      return envValue.trim();
+    }
+    return DEFAULT_SHEETS_API_URL;
   });
 
   const [isOnline, setIsOnline] = useState(navigator.onLine);
