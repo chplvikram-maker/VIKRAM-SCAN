@@ -17,6 +17,7 @@ import {
   Clock,
   BarChart3,
   Edit2,
+  BookOpen,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './lib/utils';
@@ -26,20 +27,11 @@ import Login from './components/Login';
 import InventoryForm from './components/InventoryForm';
 import HistoryList from './components/HistoryList';
 import LocationPicker from './components/LocationPicker';
+import TrainingGuide from './components/TrainingGuide';
+import { PRESET_LOCATIONS } from './lib/locations';
 import { Product, HistoryEntry, ApiResponse, PendingSync } from './types';
 
 const DEFAULT_PRODUCTS: Product[] = [];
-
-const PRESET_LOCATIONS = [
-  'A01', 'A02', 'A03', 'A04', 'A05', 'A06', 'A07', 'A08',
-  'B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07',
-  'C01', 'C02', 'C03', 'C04', 'C05', 'C06', 'C07', 'C08', 'C09', 'C10',
-  'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'D07', 'D08', 'D09', 'D10', 'D11', 'D12', 'D13', 'D14', 'D15', 'D16', 'D17',
-  'PA01', 'PA02', 'PA03', 'PA04', 'PA05', 'PA06', 'PA07', 'PA08', 'PA09', 'PA10', 'PA11', 'PA12', 'PA13', 'PA14', 'PA15', 'PA16', 'PA17', 'PA18', 'PA19', 'PA20', 'PA21', 'PA22', 'PA23', 'PA24', 'PA25',
-  'PB01', 'PB02', 'PB03', 'PB04', 'PB05', 'PB06', 'PB07', 'PB08', 'PB09', 'PB10', 'PB11', 'PB12', 'PB13', 'PB14', 'PB15', 'PB16', 'PB17', 'PB18', 'PB19', 'PB20', 'PB21', 'PB22', 'PB23', 'PB24',
-  'PC01', 'PC02', 'PC03', 'PC04', 'PC05', 'PC06', 'PC07', 'PC08', 'PC09', 'PC10', 'PC11', 'PC12', 'PC13', 'PC14', 'PC15', 'PC16', 'PC17', 'PC18', 'PC19', 'PC20', 'PC21', 'PC22', 'PC23', 'PC24',
-  'PD01', 'PD02', 'PD03', 'PD04', 'PD05', 'PD06', 'PD07', 'PD08', 'PD09', 'PD10', 'PD11', 'PD12', 'PD13', 'PD14', 'PD15', 'PD16', 'PD17', 'PD18', 'PD19', 'PD20', 'PD21', 'PD22', 'PD23', 'PD24', 'PD25', 'PD26', 'PD27', 'PD28', 'PD29', 'PD30', 'PD31', 'PD32', 'PD33', 'PD34', 'PD35',
-];
 
 type AppTab = 'entry' | 'list' | 'stock';
 
@@ -65,6 +57,22 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('entry');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [editingEntry, setEditingEntry] = useState<HistoryEntry | null>(null);
+  const [showGuide, setShowGuide] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('training_guide_seen') !== '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleCloseGuide = () => {
+    setShowGuide(false);
+    try {
+      localStorage.setItem('training_guide_seen', '1');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const [history, setHistory] = useState<HistoryEntry[]>(() => {
     try {
@@ -828,14 +836,31 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            aria-label="Change worker"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-natural-bg active:bg-natural-border text-natural-text flex items-center justify-center shrink-0"
-          >
-            <LogOut className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-tour="guide-btn"
+              onClick={() => {
+                setActiveTab('entry');
+                setShowRackEditor(false);
+                setShowItemDropdown(false);
+                setShowGuide(true);
+              }}
+              aria-label={t.guideBtnLabel}
+              className="min-h-[44px] px-3 rounded-xl bg-natural-accent/10 active:bg-natural-accent/20 text-natural-accent text-xs font-extrabold flex items-center gap-1.5"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>{t.guideBtnLabel}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Change worker"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-natural-bg active:bg-natural-border text-natural-text flex items-center justify-center shrink-0"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
         </header>
 
         {/* Main Scrollable Content */}
@@ -965,6 +990,7 @@ export default function App() {
                 {/* Big Current Rack Tap Card */}
                 <button
                   type="button"
+                  data-tour="location-card"
                   onClick={() => setShowRackEditor((v) => !v)}
                   className="w-full px-3.5 py-3 rounded-2xl bg-natural-screen border border-natural-border active:bg-natural-bg flex items-center gap-3 text-left"
                 >
@@ -1046,6 +1072,7 @@ export default function App() {
 
                   <button
                     type="button"
+                    data-tour="refresh-btn"
                     onClick={() => {
                       toast.promise(fetchProducts(), {
                         loading: t.toastRefreshLoading,
@@ -1066,6 +1093,7 @@ export default function App() {
                     <Search className="w-5 h-5 text-natural-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
+                      data-tour="search-input"
                       value={itemSearch}
                       onFocus={() => setShowItemDropdown(true)}
                       onClick={() => setShowItemDropdown(true)}
@@ -1188,12 +1216,15 @@ export default function App() {
               entries={history}
               onEditLast={handleEditLast}
               mode="summary"
+              products={products}
+              presetLocations={PRESET_LOCATIONS}
             />
           )}
         </main>
 
         {/* Fixed Mobile Bottom Navigation */}
         <nav
+          data-tour="bottom-nav"
           aria-label="Main navigation"
           className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-30 bg-white border-t border-natural-border pb-safe"
         >
@@ -1273,6 +1304,11 @@ export default function App() {
               title={t.formEditTitle}
             />
           )}
+        </AnimatePresence>
+
+        {/* Interactive Virtual Training Guide */}
+        <AnimatePresence>
+          {showGuide && <TrainingGuide onClose={handleCloseGuide} />}
         </AnimatePresence>
       </div>
     </div>

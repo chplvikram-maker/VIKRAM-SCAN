@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { HistoryEntry } from '../types';
+import { HistoryEntry, Product } from '../types';
 import {
   Clock,
   Edit2,
@@ -31,6 +31,15 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { TEXT as t } from '../lib/i18n';
+import * as XLSX from 'xlsx';
+import {
+  PRESET_LOCATIONS,
+  normalizeLocationCode,
+  getLocationCapacity,
+  getLocationStatus,
+  formatBoxes,
+  type LocationFillStatus,
+} from '../lib/locations';
 
 interface CustomTooltipProps {
   active?: boolean;
@@ -65,6 +74,8 @@ interface HistoryListProps {
   onEditLast: () => void;
   mode: 'activity' | 'summary';
   onGoToEntry?: () => void;
+  products?: Product[];
+  presetLocations?: string[];
 }
 
 interface ItemStockAllocation {
@@ -73,6 +84,7 @@ interface ItemStockAllocation {
   out: number;
   lastAudit: number | null;
   net: number;
+  netBoxes: number;
 }
 
 interface ItemStockSummary {
@@ -83,7 +95,9 @@ interface ItemStockSummary {
   out: number;
   lastAudit: number | null;
   uom: string;
+  pcsPerBox: number;
   netStock: number;
+  netBoxes: number;
   locations: Record<string, ItemStockAllocation>;
 }
 
@@ -97,11 +111,18 @@ interface LocationStockSummary {
     out: number;
     lastAudit: number | null;
     uom: string;
+    pcsPerBox: number;
     netStock: number;
+    netBoxes: number;
   }>;
   totalIn: number;
   totalOut: number;
   uniqueItemsCount: number;
+  totalBoxes: number;
+  totalPieces: number;
+  capacity: number;
+  status: LocationFillStatus;
+  fillPercent: number;
 }
 
 type SortField = 'date' | 'quantity';
@@ -112,6 +133,8 @@ export default function HistoryList({
   onEditLast,
   mode,
   onGoToEntry,
+  products = [],
+  presetLocations = PRESET_LOCATIONS,
 }: HistoryListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('date');
@@ -124,8 +147,11 @@ export default function HistoryList({
   const [endDate, setEndDate] = useState<string>('');
   const [showFilters, setShowFilters] = useState(false);
 
-  const [summaryTab, setSummaryTab] = useState<'item' | 'location'>('item');
+  const [summaryTab, setSummaryTab] = useState<'item' | 'location'>('location');
   const [reportPeriod, setReportPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+  const [rackFilter, setRackFilter] = useState<'all' | LocationFillStatus>('all');
+  const [rackSearch, setRackSearch] = useState('');
+  const [selectedRack, setSelectedRack] = useState<string | null>(null);
 
   const categories = useMemo(() => {
     const cats = new Set(entries.map((e) => e.category).filter(Boolean));
@@ -258,18 +284,48 @@ export default function HistoryList({
     };
   }, [entries]);
 
+  const pcsPerBoxByBarcode = useMemo(() => {
+    const map = new Map<string, number>();
+    products.forEach((p) => {
+      if (p.barcode && p.pcsPerBox && p.pcsPerBox > 0) {
+        map.set(p.barcode, p.pcsPerBox);
+      }
+    });
+    return map;
+  }, [products]);
+
   const parsedStockData = useMemo(() => {
     const itemSummary: Record<string, ItemStockSummary> = {};
     const locSummary: Record<string, LocationStockSummary> = {};
+
+    const ensureLoc = (loc: string) => {
+      if (!locSummary[loc]) {
+        const capacity = getLocationCapacity(loc);
+        locSummary[loc] = {
+          locationName: loc,
+          items: [],
+          totalIn: 0,
+          totalOut: 0,
+          uniqueItemsCount: 0,
+          totalBoxes: 0,
+          totalPieces: 0,
+          capacity,
+          status: 'empty',
+          fillPercent: 0,
+        };
+      }
+      return locSummary[loc];
+    };
 
     entries.forEach((entry) => {
       const barcode = entry.barcode;
       const itemName = entry.name;
       const category = entry.category || 'General';
       const uom = entry.uom || 'PCS';
-      const loc = (entry.location || 'NO RACK').toUpperCase().trim();
+      const loc = normalizeLocationCode(entry.location);
       const qty = entry.quantity;
       const type = entry.type;
+      const pcsPerBox = pcsPerBoxByBarcode.get(barcode) || 10;
 
       if (!itemSummary[barcode]) {
         itemSummary[barcode] = {
@@ -280,7 +336,9 @@ export default function HistoryList({
           out: 0,
           lastAudit: null,
           uom,
+          pcsPerBox,
           netStock: 0,
+          netBoxes: 0,
           locations: {},
         };
       }
@@ -293,6 +351,7 @@ export default function HistoryList({
           out: 0,
           lastAudit: null,
           net: 0,
+          netBoxes: 0,
         };
       }
       const itemLoc = item.locations[loc];
@@ -308,54 +367,88 @@ export default function HistoryList({
         itemLoc.lastAudit = qty;
       }
 
-      if (!locSummary[loc]) {
-        locSummary[loc] = {
-          locationName: loc,
-          items: [],
-          totalIn: 0,
-          totalOut: 0,
-          uniqueItemsCount: 0,
-        };
-      }
+      ensureLoc(loc);
     });
 
     Object.values(itemSummary).forEach((item) => {
-      item.netStock = item.lastAudit !== null ? item.lastAudit : item.in - item.out;
+      const perBox = item.pcsPerBox || 10;
       (Object.values(item.locations) as ItemStockAllocation[]).forEach((itemLoc) => {
         itemLoc.net =
           itemLoc.lastAudit !== null ? itemLoc.lastAudit : itemLoc.in - itemLoc.out;
+        itemLoc.netBoxes = Math.max(0, itemLoc.net) / perBox;
       });
+      item.netStock = item.lastAudit !== null ? item.lastAudit : item.in - item.out;
+      item.netBoxes = Math.max(0, item.netStock) / perBox;
     });
 
     Object.values(itemSummary).forEach((item) => {
       Object.entries(item.locations).forEach(([locName, itemLoc]) => {
-        const loc = locSummary[locName];
-        if (loc) {
-          loc.items.push({
-            barcode: item.barcode,
-            name: item.name,
-            category: item.category,
-            in: itemLoc.in,
-            out: itemLoc.out,
-            lastAudit: itemLoc.lastAudit,
-            uom: item.uom,
-            netStock: itemLoc.net,
-          });
-          loc.totalIn += itemLoc.in;
-          loc.totalOut += itemLoc.out;
-        }
+        const loc = ensureLoc(locName);
+        loc.items.push({
+          barcode: item.barcode,
+          name: item.name,
+          category: item.category,
+          in: itemLoc.in,
+          out: itemLoc.out,
+          lastAudit: itemLoc.lastAudit,
+          uom: item.uom,
+          pcsPerBox: item.pcsPerBox,
+          netStock: itemLoc.net,
+          netBoxes: itemLoc.netBoxes,
+        });
+        loc.totalIn += itemLoc.in;
+        loc.totalOut += itemLoc.out;
+        loc.totalPieces += Math.max(0, itemLoc.net);
+        loc.totalBoxes += itemLoc.netBoxes;
       });
     });
 
     Object.values(locSummary).forEach((loc) => {
-      loc.uniqueItemsCount = loc.items.length;
+      loc.uniqueItemsCount = loc.items.filter((i) => i.netStock > 0).length;
+      loc.status = getLocationStatus(loc.totalBoxes, loc.capacity);
+      loc.fillPercent =
+        loc.capacity > 0 ? Math.min(100, (loc.totalBoxes / loc.capacity) * 100) : 0;
+    });
+
+    // Build complete ordered rack list (all presets + any custom racks from history)
+    const seen = new Set<string>();
+    const allLocations: LocationStockSummary[] = [];
+    presetLocations.forEach((rawLoc) => {
+      const code = normalizeLocationCode(rawLoc);
+      if (seen.has(code)) return;
+      seen.add(code);
+      if (locSummary[code]) {
+        allLocations.push(locSummary[code]);
+      } else {
+        allLocations.push({
+          locationName: code,
+          items: [],
+          totalIn: 0,
+          totalOut: 0,
+          uniqueItemsCount: 0,
+          totalBoxes: 0,
+          totalPieces: 0,
+          capacity: getLocationCapacity(code),
+          status: 'empty',
+          fillPercent: 0,
+        });
+      }
+    });
+
+    Object.keys(locSummary).forEach((code) => {
+      if (!seen.has(code)) {
+        seen.add(code);
+        allLocations.push(locSummary[code]);
+      }
     });
 
     return {
       items: Object.values(itemSummary),
       locations: Object.values(locSummary),
+      allLocations,
+      locationMap: locSummary,
     };
-  }, [entries]);
+  }, [entries, pcsPerBoxByBarcode, presetLocations]);
 
   const stockSummary = parsedStockData.items;
 
@@ -398,49 +491,48 @@ export default function HistoryList({
   }, [selectedCategory, selectedType, startDate, endDate, searchQuery]);
 
   const handleExportCSV = (exportType: 'log' | 'balance' | 'report') => {
-    let headers: string[] = [];
-    let rows: string[][] = [];
-    let filename = '';
     const todayStr = new Date().toISOString().split('T')[0];
+    const wb = XLSX.utils.book_new();
 
-    if (exportType === 'log') {
-      headers = [
-        'ID',
-        'Date & Time',
-        'Code',
-        'Item Name',
-        'Group',
-        'Type (IN / OUT / AUDIT)',
-        'Quantity',
-        'Unit',
-        'Rack Place',
-        'Note',
-      ];
-      rows = entries.map((entry) => [
-        entry.id,
-        new Date(entry.date).toLocaleString(),
-        entry.barcode,
-        entry.name,
-        entry.category || 'General',
-        entry.type,
-        String(entry.quantity),
-        entry.uom || 'PCS',
-        entry.location || 'NO RACK',
-        entry.remarks || '',
-      ]);
-      filename = `ChplBottle_Log_${todayStr}.csv`;
-    } else if (exportType === 'balance') {
-      headers = [
-        'Code',
-        'Item Name',
-        'Group',
-        'Rack Place',
-        'In',
-        'Out',
-        'Last Check',
-        'Left Now',
-        'Unit',
-      ];
+    const appendSheet = (
+      sheetName: string,
+      headers: string[],
+      rows: Array<Array<string | number>>
+    ) => {
+      const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+      ws['!cols'] = headers.map((header, colIdx) => {
+        let maxLen = header.length;
+        rows.forEach((row) => {
+          const val = row[colIdx] !== undefined && row[colIdx] !== null ? String(row[colIdx]) : '';
+          if (val.length > maxLen) maxLen = val.length;
+        });
+        return { wch: Math.min(48, Math.max(10, maxLen + 3)) };
+      });
+      XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+    };
+
+    const buildRackMapRows = () =>
+      parsedStockData.allLocations.map((loc) => {
+        const activeItems = loc.items.filter((i) => i.netStock > 0);
+        const itemList = activeItems
+          .map((i) => `${i.name} (${formatBoxes(i.netBoxes)} box / ${i.netStock} ${i.uom})`)
+          .join('; ');
+        const statusLabel =
+          loc.status === 'full' ? 'FULL' : loc.status === 'partial' ? 'USED' : 'EMPTY';
+        return [
+          loc.locationName,
+          statusLabel,
+          Number(formatBoxes(loc.totalBoxes)),
+          loc.capacity,
+          Math.round(loc.fillPercent),
+          loc.totalPieces,
+          activeItems.length,
+          itemList || 'Empty',
+        ];
+      });
+
+    const buildStockBalanceRows = () => {
+      const rows: Array<Array<string | number>> = [];
       parsedStockData.items.forEach((item) => {
         const locs = Object.values(item.locations) as ItemStockAllocation[];
         if (locs.length === 0) {
@@ -449,10 +541,11 @@ export default function HistoryList({
             item.name,
             item.category,
             'NO RACK',
-            String(item.in),
-            String(item.out),
-            item.lastAudit !== null ? String(item.lastAudit) : '-',
-            String(item.netStock),
+            item.in,
+            item.out,
+            item.lastAudit !== null ? item.lastAudit : '',
+            Number(formatBoxes(item.netBoxes)),
+            item.netStock,
             item.uom,
           ]);
         } else {
@@ -462,57 +555,142 @@ export default function HistoryList({
               item.name,
               item.category,
               loc.locationName,
-              String(loc.in),
-              String(loc.out),
-              loc.lastAudit !== null ? String(loc.lastAudit) : '-',
-              String(loc.net),
+              loc.in,
+              loc.out,
+              loc.lastAudit !== null ? loc.lastAudit : '',
+              Number(formatBoxes(loc.netBoxes)),
+              loc.net,
               item.uom,
             ]);
           });
         }
       });
-      filename = `ChplBottle_Stock_${todayStr}.csv`;
+      return rows;
+    };
+
+    let filename = '';
+
+    if (exportType === 'log') {
+      appendSheet(
+        'Entries Log',
+        [
+          'ID',
+          'Date & Time',
+          'Code',
+          'Item Name',
+          'Group',
+          'Type',
+          'Quantity',
+          'Unit',
+          'Rack Place',
+          'Note',
+        ],
+        entries.map((entry) => [
+          entry.id,
+          new Date(entry.date).toLocaleString(),
+          entry.barcode,
+          entry.name,
+          entry.category || 'General',
+          entry.type,
+          entry.quantity,
+          entry.uom || 'PCS',
+          normalizeLocationCode(entry.location),
+          entry.remarks || '',
+        ])
+      );
+      filename = `ChplBottle_Log_${todayStr}.xlsx`;
+    } else if (exportType === 'balance') {
+      appendSheet(
+        'Rack Space Map',
+        [
+          'Rack Place',
+          'Status',
+          'Boxes Used',
+          'Capacity (Boxes)',
+          'Fill %',
+          'Total Pieces',
+          'Item Count',
+          'Items Inside',
+        ],
+        buildRackMapRows()
+      );
+      appendSheet(
+        'Stock Balance',
+        [
+          'Code',
+          'Item Name',
+          'Group',
+          'Rack Place',
+          'In (Pcs)',
+          'Out (Pcs)',
+          'Last Check',
+          'Left (Boxes)',
+          'Left (Pcs)',
+          'Unit',
+        ],
+        buildStockBalanceRows()
+      );
+      filename = `ChplBottle_Stock_${todayStr}.xlsx`;
     } else {
-      headers = [
-        'Section',
-        'Code',
-        'Item Name',
-        'Group',
-        'Type',
-        'Quantity',
-        'Rack Place',
-        'Date & Details',
-      ];
-      rows.push([
-        'TODAY',
-        'Total',
-        '-',
-        '-',
-        '-',
-        String(reportStats.daily.totalMoved),
-        '-',
-        `In: ${reportStats.daily.in} | Out: ${reportStats.daily.out} | Checks: ${reportStats.daily.audit}`,
-      ]);
-      rows.push([
-        '7 DAYS',
-        'Total',
-        '-',
-        '-',
-        '-',
-        String(reportStats.weekly.totalMoved),
-        '-',
-        `In: ${reportStats.weekly.in} | Out: ${reportStats.weekly.out} | Checks: ${reportStats.weekly.audit}`,
-      ]);
-      rows.push([
-        '30 DAYS',
-        'Total',
-        '-',
-        '-',
-        '-',
-        String(reportStats.monthly.totalMoved),
-        '-',
-        `In: ${reportStats.monthly.in} | Out: ${reportStats.monthly.out} | Checks: ${reportStats.monthly.audit}`,
-      ]);
+      appendSheet(
+        'Summary',
+        ['Period', 'Stock In (Pcs)', 'Stock Out (Pcs)', 'Total Moved (Pcs)', 'Checks Done'],
+        [
+          [
+            'Today',
+            reportStats.daily.in,
+            reportStats.daily.out,
+            reportStats.daily.totalMoved,
+            reportStats.daily.audit,
+          ],
+          [
+            'Last 7 Days',
+            reportStats.weekly.in,
+            reportStats.weekly.out,
+            reportStats.weekly.totalMoved,
+            reportStats.weekly.audit,
+          ],
+          [
+            'Last 30 Days',
+            reportStats.monthly.in,
+            reportStats.monthly.out,
+            reportStats.monthly.totalMoved,
+            reportStats.monthly.audit,
+          ],
+        ]
+      );
+
+      appendSheet(
+        'Rack Space Map',
+        [
+          'Rack Place',
+          'Status',
+          'Boxes Used',
+          'Capacity (Boxes)',
+          'Fill %',
+          'Total Pieces',
+          'Item Count',
+          'Items Inside',
+        ],
+        buildRackMapRows()
+      );
+
+      appendSheet(
+        'Stock Balance',
+        [
+          'Code',
+          'Item Name',
+          'Group',
+          'Rack Place',
+          'In (Pcs)',
+          'Out (Pcs)',
+          'Last Check',
+          'Left (Boxes)',
+          'Left (Pcs)',
+          'Unit',
+        ],
+        buildStockBalanceRows()
+      );
 
       const now = new Date();
       const activeStartTime =
@@ -522,47 +700,35 @@ export default function HistoryList({
             ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime()
             : new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29).getTime();
 
-      entries
-        .filter((e) => new Date(e.date).getTime() >= activeStartTime)
-        .forEach((entry) => {
-          rows.push([
-            reportPeriod.toUpperCase(),
+      const periodLabel =
+        reportPeriod === 'daily'
+          ? 'Today Entries'
+          : reportPeriod === 'weekly'
+            ? '7 Days Entries'
+            : '30 Days Entries';
+
+      appendSheet(
+        periodLabel,
+        ['Date & Time', 'Code', 'Item Name', 'Group', 'Type', 'Quantity', 'Unit', 'Rack Place', 'Note'],
+        entries
+          .filter((e) => new Date(e.date).getTime() >= activeStartTime)
+          .map((entry) => [
+            new Date(entry.date).toLocaleString(),
             entry.barcode,
             entry.name,
             entry.category || 'General',
             entry.type,
-            String(entry.quantity),
-            entry.location || 'NO RACK',
-            new Date(entry.date).toLocaleString(),
-          ]);
-        });
-      filename = `ChplBottle_${reportPeriod.toUpperCase()}_Report_${todayStr}.csv`;
+            entry.quantity,
+            entry.uom || 'PCS',
+            normalizeLocationCode(entry.location),
+            entry.remarks || '',
+          ])
+      );
+
+      filename = `ChplBottle_${reportPeriod.toUpperCase()}_Report_${todayStr}.xlsx`;
     }
 
-    const escapeCSV = (val: string) => {
-      const clean = (val || '').replace(/"/g, '""');
-      return clean.includes(',') || clean.includes('\n') || clean.includes('"')
-        ? `"${clean}"`
-        : clean;
-    };
-
-    const csvContent = [
-      headers.map(escapeCSV).join(','),
-      ...rows.map((line) => line.map(escapeCSV).join(',')),
-    ].join('\n');
-
-    const blob = new Blob(['\uFEFF' + csvContent], {
-      type: 'text/csv;charset=utf-8;',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', filename);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    XLSX.writeFile(wb, filename);
     toast.success(t.toastExportDone);
   };
 
@@ -1029,11 +1195,536 @@ export default function HistoryList({
     );
   }
 
-  // mode === 'summary' (All Stock & Report Tab)
+  // mode === 'summary' (All Stock & Capacity Dashboard Tab)
   const activePeriod = reportStats[reportPeriod];
+
+  const statusCounts = parsedStockData.allLocations.reduce(
+    (acc, loc) => {
+      if (loc.status === 'full') acc.full++;
+      else if (loc.status === 'partial') acc.partial++;
+      else acc.empty++;
+      return acc;
+    },
+    { full: 0, partial: 0, empty: 0 }
+  );
+
+  const normalizedRackSearch = rackSearch.trim().toLowerCase();
+  const visibleRacks = parsedStockData.allLocations.filter((loc) => {
+    if (rackFilter !== 'all' && loc.status !== rackFilter) return false;
+    if (!normalizedRackSearch) return true;
+    if (loc.locationName.toLowerCase().includes(normalizedRackSearch)) return true;
+    return loc.items.some(
+      (item) =>
+        item.netStock > 0 &&
+        (item.name.toLowerCase().includes(normalizedRackSearch) ||
+          item.barcode.toLowerCase().includes(normalizedRackSearch))
+    );
+  });
+
+  const activeRackDetail = selectedRack
+    ? parsedStockData.allLocations.find((l) => l.locationName === selectedRack) || null
+    : null;
+
+  const statusStyles = (status: LocationFillStatus) => {
+    if (status === 'full') {
+      return {
+        tile: 'bg-red-100 border-red-500 text-red-950',
+        bar: 'bg-red-600',
+        badge: 'bg-red-600 text-white',
+        label: t.dashFull,
+        pill: 'bg-red-100 border-red-300 text-red-900',
+      };
+    }
+    if (status === 'partial') {
+      return {
+        tile: 'bg-amber-50 border-amber-400 text-amber-950',
+        bar: 'bg-amber-500',
+        badge: 'bg-amber-500 text-amber-950',
+        label: t.dashPartial,
+        pill: 'bg-amber-50 border-amber-300 text-amber-950',
+      };
+    }
+    return {
+      tile: 'bg-emerald-50 border-emerald-400 text-emerald-950',
+      bar: 'bg-emerald-600',
+      badge: 'bg-emerald-700 text-white',
+      label: t.dashEmpty,
+      pill: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+    };
+  };
 
   return (
     <div className="space-y-4">
+      {/* Color-Coded Rack Space Map Dashboard */}
+      <section className="bg-white border border-natural-border rounded-3xl p-4 space-y-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-base font-extrabold text-natural-text flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-natural-accent shrink-0" />
+              {t.dashTitle}
+            </h2>
+            <p className="text-xs text-natural-muted mt-0.5">{t.dashSubtitle}</p>
+          </div>
+          {rackFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setRackFilter('all')}
+              className="min-h-[34px] px-2.5 rounded-lg bg-natural-bg text-xs font-bold text-natural-text shrink-0"
+            >
+              {t.dashAllRacks}
+            </button>
+          )}
+        </div>
+
+        {/* 3 Big Color Status Counters (Tap to Filter) */}
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => setRackFilter((f) => (f === 'full' ? 'all' : 'full'))}
+            className={cn(
+              'rounded-2xl border-2 p-2.5 text-left transition-all',
+              rackFilter === 'full'
+                ? 'bg-red-600 border-red-700 text-white'
+                : 'bg-red-50 border-red-300 text-red-950'
+            )}
+          >
+            <div className="text-xs font-bold">{t.dashFull}</div>
+            <div className="font-mono text-2xl font-bold tabular-nums leading-tight mt-0.5">
+              {statusCounts.full}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRackFilter((f) => (f === 'partial' ? 'all' : 'partial'))}
+            className={cn(
+              'rounded-2xl border-2 p-2.5 text-left transition-all',
+              rackFilter === 'partial'
+                ? 'bg-amber-400 border-amber-500 text-amber-950'
+                : 'bg-amber-50 border-amber-300 text-amber-950'
+            )}
+          >
+            <div className="text-xs font-bold">{t.dashPartial}</div>
+            <div className="font-mono text-2xl font-bold tabular-nums leading-tight mt-0.5">
+              {statusCounts.partial}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRackFilter((f) => (f === 'empty' ? 'all' : 'empty'))}
+            className={cn(
+              'rounded-2xl border-2 p-2.5 text-left transition-all',
+              rackFilter === 'empty'
+                ? 'bg-emerald-700 border-emerald-800 text-white'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+            )}
+          >
+            <div className="text-xs font-bold">{t.dashEmpty}</div>
+            <div className="font-mono text-2xl font-bold tabular-nums leading-tight mt-0.5">
+              {statusCounts.empty}
+            </div>
+          </button>
+        </div>
+
+        {/* Search Rack or Bottle */}
+        <div className="relative">
+          <Search className="w-4 h-4 text-natural-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={rackSearch}
+            onChange={(e) => setRackSearch(e.target.value)}
+            placeholder={t.dashSearchRack}
+            className="w-full min-h-[46px] pl-10 pr-10 bg-natural-screen border border-natural-border focus:border-natural-accent rounded-2xl text-sm font-medium outline-none"
+          />
+          {rackSearch && (
+            <button
+              type="button"
+              onClick={() => setRackSearch('')}
+              aria-label={t.clearSearch}
+              className="min-w-[38px] min-h-[38px] absolute right-1 top-1/2 -translate-y-1/2 flex items-center justify-center text-natural-muted"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Selected Rack Detail Card */}
+        <AnimatePresence initial={false}>
+          {activeRackDetail && (() => {
+            const st = statusStyles(activeRackDetail.status);
+            const activeItems = activeRackDetail.items.filter((i) => i.netStock > 0);
+            const overLimit = activeRackDetail.totalBoxes > activeRackDetail.capacity;
+            return (
+              <motion.div
+                key={activeRackDetail.locationName}
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16 }}
+                className={cn(
+                  'rounded-2xl border-2 p-3.5 space-y-2.5',
+                  st.tile
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xl font-extrabold">
+                        {activeRackDetail.locationName}
+                      </span>
+                      <span
+                        className={cn(
+                          'text-[11px] font-bold px-2 py-0.5 rounded-lg',
+                          st.badge
+                        )}
+                      >
+                        {st.label}
+                      </span>
+                    </div>
+                    <div className="font-mono text-xs font-bold">
+                      {formatBoxes(activeRackDetail.totalBoxes)} /{' '}
+                      {activeRackDetail.capacity} {t.dashBoxes}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRack(null)}
+                    aria-label="Close rack details"
+                    className="min-w-[36px] min-h-[36px] rounded-xl bg-white/70 text-natural-text flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Fill Progress Bar */}
+                <div className="h-2.5 w-full bg-white/70 rounded-full overflow-hidden">
+                  <div
+                    className={cn('h-full rounded-full transition-all', st.bar)}
+                    style={{ width: `${activeRackDetail.fillPercent}%` }}
+                  />
+                </div>
+
+                {overLimit && (
+                  <div className="text-xs font-bold text-red-900">
+                    {t.dashOverLimit}
+                  </div>
+                )}
+
+                {activeItems.length === 0 ? (
+                  <p className="text-xs font-semibold opacity-80 pt-0.5">
+                    {t.dashNoItemsRack}
+                  </p>
+                ) : (
+                  <div className="bg-white/85 rounded-xl divide-y divide-natural-border/60 overflow-hidden">
+                    {activeItems.map((item) => (
+                      <div
+                        key={item.barcode}
+                        className="px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-natural-text truncate">
+                            {item.name}
+                          </div>
+                          <div className="text-[11px] font-mono text-natural-muted">
+                            {item.barcode}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono text-sm font-bold text-natural-text">
+                            {formatBoxes(item.netBoxes)} box
+                          </div>
+                          <div className="text-[11px] font-mono text-natural-muted">
+                            {item.netStock} {item.uom}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </motion.div>
+            );
+          })()}
+        </AnimatePresence>
+
+        {/* Hint */}
+        {!activeRackDetail && (
+          <p className="text-xs text-natural-muted text-center">{t.dashTapHint}</p>
+        )}
+
+        {/* Color-Coded All-Racks Grid */}
+        {visibleRacks.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-natural-border p-6 text-center text-sm font-semibold text-natural-muted">
+            {t.dashNoMatch}
+          </div>
+        ) : (
+          <div className="grid grid-cols-4 gap-2 max-h-72 overflow-y-auto pr-0.5">
+            {visibleRacks.map((loc) => {
+              const st = statusStyles(loc.status);
+              const isSelected = selectedRack === loc.locationName;
+              return (
+                <button
+                  key={loc.locationName}
+                  type="button"
+                  onClick={() =>
+                    setSelectedRack((prev) =>
+                      prev === loc.locationName ? null : loc.locationName
+                    )
+                  }
+                  className={cn(
+                    'min-h-[60px] px-1.5 py-2 rounded-xl border text-center flex flex-col items-center justify-between gap-1 active:scale-95 transition-transform',
+                    st.tile,
+                    isSelected && 'ring-2 ring-natural-text border-natural-text'
+                  )}
+                >
+                  <span className="font-mono text-xs font-extrabold leading-none truncate w-full">
+                    {loc.locationName}
+                  </span>
+                  <span className="font-mono text-[10px] font-bold leading-none opacity-90">
+                    {formatBoxes(loc.totalBoxes)}/{loc.capacity}
+                  </span>
+                  <span className="h-1.5 w-full bg-white/70 rounded-full overflow-hidden">
+                    <span
+                      className={cn('block h-full rounded-full', st.bar)}
+                      style={{ width: `${loc.fillPercent}%` }}
+                    />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Current Stock Section (Which Item Is Where) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-natural-text flex items-center gap-2">
+            <Layers className="w-4 h-4 text-natural-accent" />
+            {t.stockTitle}
+          </h2>
+          {stockSummary.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleExportCSV('balance')}
+              className="min-h-[40px] px-3 rounded-xl bg-white border border-natural-border text-xs font-bold text-natural-text flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {t.exportBalance}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1 bg-natural-bg p-1 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => setSummaryTab('location')}
+            className={cn(
+              'min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5',
+              summaryTab === 'location'
+                ? 'bg-white text-natural-text shadow-sm'
+                : 'text-natural-muted'
+            )}
+          >
+            <MapPin className="w-4 h-4" />
+            {t.byPlace}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSummaryTab('item')}
+            className={cn(
+              'min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5',
+              summaryTab === 'item'
+                ? 'bg-white text-natural-text shadow-sm'
+                : 'text-natural-muted'
+            )}
+          >
+            <Box className="w-4 h-4" />
+            {t.byItem}
+          </button>
+        </div>
+
+        {stockSummary.length === 0 ? (
+          <div className="bg-white border border-dashed border-natural-border rounded-3xl p-8 text-center">
+            <p className="text-sm font-bold text-natural-muted">{t.noStockYet}</p>
+          </div>
+        ) : summaryTab === 'item' ? (
+          <div className="space-y-2.5">
+            {parsedStockData.items.map((item) => (
+              <div
+                key={item.barcode}
+                className="bg-white border border-natural-border rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-natural-text leading-snug break-words">
+                      {item.name}
+                    </div>
+                    <div className="text-xs font-mono text-natural-muted mt-0.5">
+                      {item.barcode} · {item.pcsPerBox} {item.uom}/Box
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-xs text-natural-muted font-semibold">
+                      {t.available}
+                    </div>
+                    <div className="font-mono text-2xl font-bold text-natural-text leading-none tabular-nums mt-0.5">
+                      {formatBoxes(item.netBoxes)}
+                      <span className="font-sans text-xs font-semibold text-natural-muted ml-1">
+                        box
+                      </span>
+                    </div>
+                    <div className="text-xs font-mono text-natural-muted">
+                      {item.netStock} {item.uom}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-natural-border/70 text-xs">
+                  <div>
+                    <div className="text-natural-muted">{t.totalIn}</div>
+                    <div className="font-mono font-bold text-emerald-700">
+                      +{item.in}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-natural-muted">{t.totalOut}</div>
+                    <div className="font-mono font-bold text-red-700">
+                      -{item.out}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-natural-muted">{t.lastCheck}</div>
+                    <div className="font-mono font-bold text-blue-700">
+                      {item.lastAudit !== null ? item.lastAudit : '-'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.values(item.locations) as ItemStockAllocation[]).map(
+                    (loc) => {
+                      const locInfo = parsedStockData.locationMap[loc.locationName];
+                      const st = statusStyles(locInfo?.status || 'empty');
+                      return (
+                        <button
+                          key={loc.locationName}
+                          type="button"
+                          onClick={() => setSelectedRack(loc.locationName)}
+                          className={cn(
+                            'text-xs font-mono font-bold border px-2.5 py-1 rounded-lg',
+                            st.pill
+                          )}
+                        >
+                          {loc.locationName}: {formatBoxes(loc.netBoxes)} box
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {parsedStockData.locations.map((loc) => {
+              const st = statusStyles(loc.status);
+              const activeItems = loc.items.filter((i) => i.netStock > 0);
+              return (
+                <div
+                  key={loc.locationName}
+                  className={cn(
+                    'bg-white border-2 rounded-2xl p-4 space-y-3',
+                    loc.status === 'full'
+                      ? 'border-red-400'
+                      : loc.status === 'partial'
+                        ? 'border-amber-300'
+                        : 'border-emerald-300'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={cn(
+                          'w-10 h-10 rounded-xl flex items-center justify-center shrink-0',
+                          st.tile
+                        )}
+                      >
+                        <MapPin className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-base font-extrabold text-natural-text">
+                            {loc.locationName}
+                          </span>
+                          <span
+                            className={cn(
+                              'text-[11px] font-bold px-2 py-0.5 rounded-lg',
+                              st.badge
+                            )}
+                          >
+                            {st.label}
+                          </span>
+                        </div>
+                        <div className="font-mono text-xs text-natural-muted font-semibold mt-0.5">
+                          {formatBoxes(loc.totalBoxes)} / {loc.capacity} {t.dashBoxes}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right font-mono text-xs shrink-0">
+                      <div className="font-bold text-emerald-700">
+                        +{loc.totalIn}
+                      </div>
+                      <div className="font-bold text-red-700">-{loc.totalOut}</div>
+                    </div>
+                  </div>
+
+                  {/* Fill Bar */}
+                  <div className="h-2 w-full bg-natural-bg rounded-full overflow-hidden">
+                    <div
+                      className={cn('h-full rounded-full', st.bar)}
+                      style={{ width: `${loc.fillPercent}%` }}
+                    />
+                  </div>
+
+                  {activeItems.length === 0 ? (
+                    <p className="text-xs text-natural-muted font-medium">
+                      {t.dashNoItemsRack}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-natural-border/60 border-t border-natural-border/70">
+                      {activeItems.map((item) => (
+                        <div
+                          key={item.barcode}
+                          className="py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-natural-text truncate">
+                              {item.name}
+                            </div>
+                            <div className="text-xs font-mono text-natural-muted">
+                              {item.barcode}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="font-mono text-sm font-bold text-natural-text">
+                              {formatBoxes(item.netBoxes)} box
+                            </div>
+                            <div className="text-xs font-mono text-natural-muted">
+                              {item.netStock} {item.uom}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Work Report Card */}
       <section className="bg-white border border-natural-border rounded-3xl p-4 space-y-4">
         <div className="flex items-center justify-between gap-2">
@@ -1198,180 +1889,6 @@ export default function HistoryList({
                 <Bar dataKey="quantity" fill="#B91C1C" radius={[8, 8, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
-          </div>
-        )}
-      </section>
-
-      {/* Current Stock Section */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-extrabold text-natural-text flex items-center gap-2">
-            <Layers className="w-4 h-4 text-natural-accent" />
-            {t.stockTitle}
-          </h2>
-          {stockSummary.length > 0 && (
-            <button
-              type="button"
-              onClick={() => handleExportCSV('balance')}
-              className="min-h-[40px] px-3 rounded-xl bg-white border border-natural-border text-xs font-bold text-natural-text flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              {t.exportBalance}
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-1 bg-natural-bg p-1 rounded-2xl">
-          <button
-            type="button"
-            onClick={() => setSummaryTab('item')}
-            className={cn(
-              'min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5',
-              summaryTab === 'item'
-                ? 'bg-white text-natural-text shadow-sm'
-                : 'text-natural-muted'
-            )}
-          >
-            <Box className="w-4 h-4" />
-            {t.byItem}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSummaryTab('location')}
-            className={cn(
-              'min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5',
-              summaryTab === 'location'
-                ? 'bg-white text-natural-text shadow-sm'
-                : 'text-natural-muted'
-            )}
-          >
-            <MapPin className="w-4 h-4" />
-            {t.byPlace}
-          </button>
-        </div>
-
-        {stockSummary.length === 0 ? (
-          <div className="bg-white border border-dashed border-natural-border rounded-3xl p-8 text-center">
-            <p className="text-sm font-bold text-natural-muted">{t.noStockYet}</p>
-          </div>
-        ) : summaryTab === 'item' ? (
-          <div className="space-y-2.5">
-            {parsedStockData.items.map((item) => (
-              <div
-                key={item.barcode}
-                className="bg-white border border-natural-border rounded-2xl p-4 space-y-3"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-natural-text leading-snug break-words">
-                      {item.name}
-                    </div>
-                    <div className="text-xs font-mono text-natural-muted mt-0.5">
-                      {item.barcode}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-xs text-natural-muted font-semibold">
-                      {t.available}
-                    </div>
-                    <div className="font-mono text-2xl font-bold text-natural-text leading-none tabular-nums mt-0.5">
-                      {item.netStock}
-                    </div>
-                    <div className="text-xs text-natural-muted">{item.uom}</div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-natural-border/70 text-xs">
-                  <div>
-                    <div className="text-natural-muted">{t.totalIn}</div>
-                    <div className="font-mono font-bold text-emerald-700">
-                      +{item.in}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-natural-muted">{t.totalOut}</div>
-                    <div className="font-mono font-bold text-red-700">
-                      -{item.out}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-natural-muted">{t.lastCheck}</div>
-                    <div className="font-mono font-bold text-blue-700">
-                      {item.lastAudit !== null ? item.lastAudit : '-'}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {(Object.values(item.locations) as ItemStockAllocation[]).map(
-                    (loc) => (
-                      <span
-                        key={loc.locationName}
-                        className="text-xs font-mono font-semibold bg-natural-screen border border-natural-border px-2 py-1 rounded-lg text-natural-text"
-                      >
-                        {loc.locationName}: {loc.net}
-                      </span>
-                    )
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {parsedStockData.locations.map((loc) => (
-              <div
-                key={loc.locationName}
-                className="bg-white border border-natural-border rounded-2xl p-4 space-y-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="w-9 h-9 rounded-xl bg-natural-accent/10 text-natural-accent flex items-center justify-center">
-                      <MapPin className="w-5 h-5" />
-                    </span>
-                    <div>
-                      <div className="font-mono text-base font-bold text-natural-text">
-                        {loc.locationName}
-                      </div>
-                      <div className="text-xs text-natural-muted">
-                        {loc.uniqueItemsCount}{' '}
-                        {loc.uniqueItemsCount === 1 ? t.itemHere : t.itemsHere}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right font-mono text-xs">
-                    <div className="font-bold text-emerald-700">
-                      +{loc.totalIn}
-                    </div>
-                    <div className="font-bold text-red-700">-{loc.totalOut}</div>
-                  </div>
-                </div>
-
-                <div className="divide-y divide-natural-border/60 border-t border-natural-border/70">
-                  {loc.items.map((item) => (
-                    <div
-                      key={item.barcode}
-                      className="py-2.5 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-natural-text truncate">
-                          {item.name}
-                        </div>
-                        <div className="text-xs font-mono text-natural-muted">
-                          {item.barcode}
-                        </div>
-                      </div>
-                      <div className="font-mono text-base font-bold text-natural-text shrink-0">
-                        {item.netStock}{' '}
-                        <span className="font-sans text-xs font-normal text-natural-muted">
-                          {item.uom}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
           </div>
         )}
       </section>
