@@ -30,10 +30,32 @@ import LocationPicker from './components/LocationPicker';
 import TrainingGuide from './components/TrainingGuide';
 import { PRESET_LOCATIONS } from './lib/locations';
 import { Product, HistoryEntry, ApiResponse, PendingSync } from './types';
+import appsScriptCode from '../backend-script.gs?raw';
 
 const DEFAULT_PRODUCTS: Product[] = [];
 
 type AppTab = 'entry' | 'list' | 'stock';
+
+function normalizeHistoryEntry(raw: Partial<HistoryEntry>, index: number): HistoryEntry {
+  const rawType = String(raw.type || 'IN').trim().toUpperCase();
+  const type: 'IN' | 'OUT' | 'AUDIT' =
+    rawType === 'OUT' ? 'OUT' : rawType === 'AUDIT' ? 'AUDIT' : 'IN';
+  const qty = Number(raw.quantity);
+  return {
+    id: raw.id ? String(raw.id) : `srv-${index}-${String(raw.date || '')}`,
+    date: raw.date ? String(raw.date) : new Date().toISOString(),
+    barcode: String(raw.barcode || '').trim(),
+    name: String(raw.name || 'Unnamed Product').trim(),
+    category: String(raw.category || 'General').trim(),
+    quantity: Number.isFinite(qty) ? qty : 0,
+    uom: String(raw.uom || 'PCS').trim(),
+    type,
+    remarks: raw.remarks ? String(raw.remarks).trim() : '',
+    deviceInfo: raw.deviceInfo ? String(raw.deviceInfo).trim() : '',
+    location: raw.location ? String(raw.location).trim().toUpperCase() : '',
+    username: raw.username ? String(raw.username).trim() : '',
+  };
+}
 
 export default function App() {
   const [savedWorkers, setSavedWorkers] = useState<string[]>(() => {
@@ -92,6 +114,7 @@ export default function App() {
   });
   const [isRefreshingStock, setIsRefreshingStock] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [scriptNeedsUpdate, setScriptNeedsUpdate] = useState(false);
   const isPollingRef = useRef(false);
 
   useEffect(() => {
@@ -173,26 +196,54 @@ export default function App() {
     localStorage.setItem('pending_inventory_syncs', JSON.stringify(pendingSyncs));
   }, [pendingSyncs]);
 
-  const mergeWithPending = useCallback((serverEntries: HistoryEntry[]): HistoryEntry[] => {
-    const pendingSubmits = pendingSyncsRef.current.filter(
-      (s) => s.action === 'submit_entry'
-    );
-    if (pendingSubmits.length === 0) return serverEntries;
-    const localEntries: HistoryEntry[] = pendingSubmits.map((s) => ({
-      id: `pending-${s.id}`,
-      date: s.timestamp,
-      barcode: s.data.barcode,
-      name: s.data.name,
-      category: s.data.category,
-      quantity: s.data.quantity,
-      uom: s.data.uom,
-      type: s.data.type,
-      remarks: s.data.remarks,
-      deviceInfo: s.data.deviceInfo,
-      location: s.data.location,
-    }));
-    return [...localEntries, ...serverEntries];
-  }, []);
+  const mergeWithPending = useCallback(
+    (serverEntries: HistoryEntry[], usernameFilter?: string): HistoryEntry[] => {
+      const target = usernameFilter ? usernameFilter.trim().toLowerCase() : '';
+      const pendingSubmits = pendingSyncsRef.current.filter((s) => {
+        if (s.action !== 'submit_entry') return false;
+        if (target && String(s.data.username || '').trim().toLowerCase() !== target) {
+          return false;
+        }
+        return true;
+      });
+      if (pendingSubmits.length === 0) return serverEntries;
+
+      // Skip any pending item that already arrived on the server
+      const unconfirmed = pendingSubmits.filter((s) => {
+        const sTime = new Date(s.timestamp).getTime();
+        const sLoc = String(s.data.location || '').trim().toUpperCase();
+        const sQty = Number(s.data.quantity) || 0;
+        return !serverEntries.some((srv) => {
+          const srvTime = new Date(srv.date).getTime();
+          return (
+            srv.barcode === s.data.barcode &&
+            Number(srv.quantity) === sQty &&
+            srv.type === s.data.type &&
+            String(srv.location || '').trim().toUpperCase() === sLoc &&
+            Math.abs(srvTime - sTime) < 120000
+          );
+        });
+      });
+
+      if (unconfirmed.length === 0) return serverEntries;
+      const localEntries: HistoryEntry[] = unconfirmed.map((s) => ({
+        id: `pending-${s.id}`,
+        date: s.timestamp,
+        barcode: s.data.barcode,
+        name: s.data.name,
+        category: s.data.category,
+        quantity: Number(s.data.quantity) || 0,
+        uom: s.data.uom,
+        type: s.data.type,
+        remarks: s.data.remarks,
+        deviceInfo: s.data.deviceInfo,
+        location: String(s.data.location || '').trim().toUpperCase(),
+        username: s.data.username,
+      }));
+      return [...localEntries, ...serverEntries];
+    },
+    []
+  );
 
   const [configInput, setConfigInput] = useState('');
   const deviceInfo = '';
@@ -229,8 +280,9 @@ export default function App() {
         if (!res.ok) throw new Error(`Server ${res.status}`);
 
         const data: ApiResponse<HistoryEntry> = await res.json();
-        if (data.success && data.history) {
-          setHistory(mergeWithPending(data.history));
+        if (data.success && Array.isArray(data.history)) {
+          const normalized = data.history.map((e, i) => normalizeHistoryEntry(e, i));
+          setHistory(mergeWithPending(normalized, username));
         } else if (data.error && !silent) {
           toast.error(`List: ${data.error}`, { id: 'fetch-error' });
         }
@@ -252,9 +304,10 @@ export default function App() {
   );
 
   const fetchAllHistory = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (!apiUrl) return;
+    async (options?: { silent?: boolean; currentUser?: string | null }) => {
+      if (!apiUrl) return { ok: false, supportsAllHistory: false };
       const silent = options?.silent ?? true;
+      const currentUser = options?.currentUser ?? user;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort('timeout'), 15000);
 
@@ -272,18 +325,43 @@ export default function App() {
         if (!res.ok) throw new Error(`Server ${res.status}`);
 
         const data: ApiResponse<HistoryEntry> = await res.json();
-        if (data.success && Array.isArray(data.history) && data.history.length > 0) {
-          setAllHistory(mergeWithPending(data.history));
+        if (data.success && Array.isArray(data.history)) {
+          const normalized = data.history.map((e, i) => normalizeHistoryEntry(e, i));
+          const hasAllSupport = Boolean(data.supportsAllHistory);
+
+          if (hasAllSupport) {
+            setScriptNeedsUpdate(false);
+            setAllHistory(mergeWithPending(normalized));
+            if (currentUser) {
+              const target = currentUser.trim().toLowerCase();
+              const mine = normalized.filter(
+                (entry) => String(entry.username || '').trim().toLowerCase() === target
+              );
+              setHistory(mergeWithPending(mine, currentUser));
+            }
+            return { ok: true, supportsAllHistory: true };
+          }
+
+          // Older Apps Script detected (returns [] when username is omitted and caps at 5 rows)
+          setScriptNeedsUpdate(true);
+          if (normalized.length > 0) {
+            setAllHistory(mergeWithPending(normalized));
+          } else {
+            setAllHistory([]);
+          }
+          return { ok: true, supportsAllHistory: false };
         }
+        return { ok: false, supportsAllHistory: false };
       } catch (e) {
         clearTimeout(timeoutId);
         if (!silent) {
           const msg = e instanceof Error ? e.message : 'Connection error';
           toast.error(msg, { id: 'fetch-all-error' });
         }
+        return { ok: false, supportsAllHistory: false };
       }
     },
-    [apiUrl, mergeWithPending]
+    [apiUrl, mergeWithPending, user]
   );
 
   const fetchProducts = useCallback(async () => {
@@ -330,14 +408,16 @@ export default function App() {
       isPollingRef.current = true;
       if (!silent) setIsRefreshingStock(true);
       try {
-        const tasks: Promise<unknown>[] = [
-          fetchHistory(user, { silent }),
-          fetchAllHistory({ silent }),
-        ];
-        if (options?.includeProducts) {
-          tasks.push(fetchProducts().catch(() => {}));
+        const productsTask = options?.includeProducts
+          ? fetchProducts().catch(() => {})
+          : Promise.resolve();
+
+        const allResult = await fetchAllHistory({ silent, currentUser: user });
+        // Only make a second per-user request when the deployed script doesn't yet support all-history
+        if (!allResult.supportsAllHistory) {
+          await fetchHistory(user, { silent });
         }
-        await Promise.allSettled(tasks);
+        await productsTask;
       } finally {
         isPollingRef.current = false;
         if (!silent) setIsRefreshingStock(false);
@@ -345,6 +425,23 @@ export default function App() {
     },
     [user, apiUrl, fetchHistory, fetchAllHistory, fetchProducts]
   );
+
+  const handleCopyUpdatedScript = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(appsScriptCode);
+      toast.success(t.scriptCopied);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = appsScriptCode;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      toast.success(t.scriptCopied);
+    }
+  }, []);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -454,15 +551,14 @@ export default function App() {
     if (successCount > 0) {
       toast.success(`${t.toastSaved}: ${successCount}`, { id: toastId });
       if (user) {
-        fetchHistory(user, { silent: true });
-        fetchAllHistory({ silent: true });
+        refreshLiveData({ silent: true });
       }
     } else if (failCount > 0) {
       toast.error(t.syncError, { id: toastId });
     } else {
       toast.dismiss(toastId);
     }
-  }, [isOnline, pendingSyncs, apiUrl, isSyncing, user, fetchHistory, fetchAllHistory]);
+  }, [isOnline, pendingSyncs, apiUrl, isSyncing, user, refreshLiveData]);
 
   const removePendingSync = (id: string) => {
     setPendingSyncs((prev) => prev.filter((s) => s.id !== id));
@@ -507,8 +603,7 @@ export default function App() {
         setPendingSyncs((prev) => prev.filter((s) => s.id !== id));
         toast.success(t.toastSaved, { id: toastId });
         if (user) {
-          fetchHistory(user, { silent: true });
-          fetchAllHistory({ silent: true });
+          refreshLiveData({ silent: true });
         }
       } else {
         setPendingSyncs((prev) =>
@@ -623,6 +718,9 @@ export default function App() {
 
   const handleLogin = (username: string) => {
     const cleaned = username.trim();
+    if (!user || user.toLowerCase() !== cleaned.toLowerCase()) {
+      setHistory([]);
+    }
     setUser(cleaned);
     localStorage.setItem('inventory_user', cleaned);
     setSavedWorkers((prev) => {
@@ -638,6 +736,7 @@ export default function App() {
 
   const handleLogout = () => {
     setUser(null);
+    setHistory([]);
     localStorage.removeItem('inventory_user');
     setActiveTab('entry');
   };
@@ -720,8 +819,7 @@ export default function App() {
           duration: 2200,
         });
         setSelectedProduct(null);
-        fetchHistory(user, { silent: true }).catch(() => {});
-        fetchAllHistory({ silent: true }).catch(() => {});
+        refreshLiveData({ silent: true });
       } else {
         setHistory((prev) => prev.filter((e) => e.id !== tempId));
         setAllHistory((prev) => prev.filter((e) => e.id !== tempId));
@@ -770,6 +868,7 @@ export default function App() {
       .toUpperCase();
 
     const updateData = {
+      id: editingEntry.id,
       username: user,
       barcode: editingEntry.barcode,
       name: editingEntry.name,
@@ -783,18 +882,20 @@ export default function App() {
     };
 
     const applyLocalEdit = () => {
-      setHistory((prev) => {
-        if (prev.length === 0) return prev;
-        const updated = [...prev];
-        updated[0] = {
-          ...updated[0],
-          quantity,
-          type,
-          remarks,
-          location: chosenLoc,
-        };
-        return updated;
-      });
+      setHistory((prev) =>
+        prev.map((item, idx) =>
+          item.id === editingEntry.id || (!editingEntry.id && idx === 0)
+            ? { ...item, quantity, type, remarks, location: chosenLoc }
+            : item
+        )
+      );
+      setAllHistory((prev) =>
+        prev.map((item) =>
+          item.id === editingEntry.id
+            ? { ...item, quantity, type, remarks, location: chosenLoc }
+            : item
+        )
+      );
     };
 
     if (!isOnline) {
@@ -837,8 +938,7 @@ export default function App() {
       if (data.success) {
         toast.success(t.toastUpdated, { id: toastId });
         setEditingEntry(null);
-        fetchHistory(user, { silent: true }).catch(() => {});
-        fetchAllHistory({ silent: true }).catch(() => {});
+        refreshLiveData({ silent: true });
       } else {
         toast.error(data.error || 'Could not update', { id: toastId });
       }
@@ -1356,6 +1456,8 @@ export default function App() {
               presetLocations={PRESET_LOCATIONS}
               onRefresh={() => refreshLiveData({ silent: false, includeProducts: true })}
               isRefreshing={isRefreshingStock}
+              scriptNeedsUpdate={scriptNeedsUpdate}
+              onCopyScript={handleCopyUpdatedScript}
             />
           )}
         </main>

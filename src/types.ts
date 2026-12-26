@@ -18,12 +18,14 @@ export interface HistoryEntry {
   remarks?: string;
   deviceInfo?: string;
   location?: string;
+  username?: string;
 }
 
 export interface PendingSync {
   id: string;
   action: 'submit_entry' | 'update_last_entry';
   data: {
+    id?: string;
     username: string;
     barcode: string;
     name: string;
@@ -43,7 +45,11 @@ export interface PendingSync {
 
 export interface ApiResponse<T> {
   success: boolean;
+  id?: string;
   product?: T;
   history?: T[];
+  totalRows?: number;
+  supportsAllHistory?: boolean;
+  serverTime?: string;
   error?: string;
 }

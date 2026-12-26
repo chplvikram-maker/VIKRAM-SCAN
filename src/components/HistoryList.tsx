@@ -18,6 +18,8 @@ import {
   ChevronDown,
   ClipboardCheck,
   RefreshCcw,
+  AlertTriangle,
+  Copy,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -79,6 +81,8 @@ interface HistoryListProps {
   presetLocations?: string[];
   onRefresh?: () => void;
   isRefreshing?: boolean;
+  scriptNeedsUpdate?: boolean;
+  onCopyScript?: () => void;
 }
 
 interface ItemStockAllocation {
@@ -140,6 +144,8 @@ export default function HistoryList({
   presetLocations = PRESET_LOCATIONS,
   onRefresh,
   isRefreshing = false,
+  scriptNeedsUpdate = false,
+  onCopyScript,
 }: HistoryListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('date');
@@ -236,8 +242,9 @@ export default function HistoryList({
   const stats = useMemo(() => {
     return filteredAndSortedEntries.reduce(
       (acc, curr) => {
-        if (curr.type === 'OUT') acc.out += curr.quantity;
-        else if (curr.type === 'IN') acc.in += curr.quantity;
+        const qty = Number(curr.quantity) || 0;
+        if (curr.type === 'OUT') acc.out += qty;
+        else if (curr.type === 'IN') acc.in += qty;
         else if (curr.type === 'AUDIT') acc.auditCount++;
         return acc;
       },
@@ -271,7 +278,7 @@ export default function HistoryList({
 
     entries.forEach((entry) => {
       const entryTime = new Date(entry.date).getTime();
-      const qty = entry.quantity;
+      const qty = Number(entry.quantity) || 0;
       const addTo = (b: { in: number; out: number; audit: number }) => {
         if (entry.type === 'IN') b.in += qty;
         else if (entry.type === 'OUT') b.out += qty;
@@ -322,13 +329,23 @@ export default function HistoryList({
       return locSummary[loc];
     };
 
-    entries.forEach((entry) => {
+    // Sort oldest -> newest so AUDIT resets running stock and newer IN/OUT apply on top
+    const chronological = [...entries].sort((a, b) => {
+      const tA = new Date(a.date).getTime();
+      const tB = new Date(b.date).getTime();
+      if (Number.isNaN(tA) && Number.isNaN(tB)) return 0;
+      if (Number.isNaN(tA)) return -1;
+      if (Number.isNaN(tB)) return 1;
+      return tA - tB;
+    });
+
+    chronological.forEach((entry) => {
       const barcode = entry.barcode;
       const itemName = entry.name;
       const category = entry.category || 'General';
       const uom = entry.uom || 'PCS';
       const loc = normalizeLocationCode(entry.location);
-      const qty = entry.quantity;
+      const qty = Number(entry.quantity) || 0;
       const type = entry.type;
       const pcsPerBox = pcsPerBoxByBarcode.get(barcode) || 10;
 
@@ -363,13 +380,19 @@ export default function HistoryList({
 
       if (type === 'IN') {
         item.in += qty;
+        item.netStock += qty;
         itemLoc.in += qty;
+        itemLoc.net += qty;
       } else if (type === 'OUT') {
         item.out += qty;
+        item.netStock -= qty;
         itemLoc.out += qty;
+        itemLoc.net -= qty;
       } else if (type === 'AUDIT') {
         item.lastAudit = qty;
+        item.netStock = qty;
         itemLoc.lastAudit = qty;
+        itemLoc.net = qty;
       }
 
       ensureLoc(loc);
@@ -377,12 +400,14 @@ export default function HistoryList({
 
     Object.values(itemSummary).forEach((item) => {
       const perBox = item.pcsPerBox || 10;
+      let totalFromLocations = 0;
       (Object.values(item.locations) as ItemStockAllocation[]).forEach((itemLoc) => {
-        itemLoc.net =
-          itemLoc.lastAudit !== null ? itemLoc.lastAudit : itemLoc.in - itemLoc.out;
         itemLoc.netBoxes = Math.max(0, itemLoc.net) / perBox;
+        totalFromLocations += Math.max(0, itemLoc.net);
       });
-      item.netStock = item.lastAudit !== null ? item.lastAudit : item.in - item.out;
+      if (Object.keys(item.locations).length > 0) {
+        item.netStock = totalFromLocations;
+      }
       item.netBoxes = Math.max(0, item.netStock) / perBox;
     });
 
@@ -1260,6 +1285,35 @@ export default function HistoryList({
 
   return (
     <div className="space-y-4">
+      {scriptNeedsUpdate && (
+        <section className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2.5">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-sm font-extrabold text-amber-950">
+                {t.scriptUpdateTitle}
+              </h3>
+              <p className="text-xs text-amber-900 leading-relaxed">
+                {t.scriptUpdateDesc}
+              </p>
+              <p className="text-[11px] font-semibold text-amber-800">
+                {t.scriptSteps}
+              </p>
+            </div>
+          </div>
+          {onCopyScript && (
+            <button
+              type="button"
+              onClick={onCopyScript}
+              className="w-full min-h-[42px] rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.99]"
+            >
+              <Copy className="w-4 h-4" />
+              {t.scriptCopyBtn}
+            </button>
+          )}
+        </section>
+      )}
+
       {/* Color-Coded Rack Space Map Dashboard */}
       <section className="bg-white border border-natural-border rounded-3xl p-4 space-y-3.5">
         <div className="flex items-start justify-between gap-2">
