@@ -82,11 +82,25 @@ export default function App() {
       return [];
     }
   });
+  const [allHistory, setAllHistory] = useState<HistoryEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem('inventory_all_history');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isRefreshingStock, setIsRefreshingStock] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isPollingRef = useRef(false);
 
   useEffect(() => {
     localStorage.setItem('inventory_history', JSON.stringify(history));
   }, [history]);
+
+  useEffect(() => {
+    localStorage.setItem('inventory_all_history', JSON.stringify(allHistory));
+  }, [allHistory]);
 
   const DEFAULT_SHEETS_API_URL =
     'https://script.google.com/macros/s/AKfycbyngCUBQ7IQRSwXnpBwefOBrGcV2d2wW0j4Ot26_o-nNyMaZGsdIiF2IbsA2r8yIxTk/exec';
@@ -152,9 +166,33 @@ export default function App() {
     }
   });
 
+  const pendingSyncsRef = useRef<PendingSync[]>(pendingSyncs);
+
   useEffect(() => {
+    pendingSyncsRef.current = pendingSyncs;
     localStorage.setItem('pending_inventory_syncs', JSON.stringify(pendingSyncs));
   }, [pendingSyncs]);
+
+  const mergeWithPending = useCallback((serverEntries: HistoryEntry[]): HistoryEntry[] => {
+    const pendingSubmits = pendingSyncsRef.current.filter(
+      (s) => s.action === 'submit_entry'
+    );
+    if (pendingSubmits.length === 0) return serverEntries;
+    const localEntries: HistoryEntry[] = pendingSubmits.map((s) => ({
+      id: `pending-${s.id}`,
+      date: s.timestamp,
+      barcode: s.data.barcode,
+      name: s.data.name,
+      category: s.data.category,
+      quantity: s.data.quantity,
+      uom: s.data.uom,
+      type: s.data.type,
+      remarks: s.data.remarks,
+      deviceInfo: s.data.deviceInfo,
+      location: s.data.location,
+    }));
+    return [...localEntries, ...serverEntries];
+  }, []);
 
   const [configInput, setConfigInput] = useState('');
   const deviceInfo = '';
@@ -171,17 +209,18 @@ export default function App() {
   }, [products, itemSearch]);
 
   const fetchHistory = useCallback(
-    async (username: string) => {
+    async (username: string, options?: { silent?: boolean }) => {
       if (!apiUrl) return;
+      const silent = options?.silent ?? false;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort('timeout'), 15000);
 
       try {
         const res = await fetch(
-          `${apiUrl}?action=get_history&username=${encodeURIComponent(username)}`,
+          `${apiUrl}?action=get_history&username=${encodeURIComponent(username)}&_t=${Date.now()}`,
           {
             mode: 'cors',
-            cache: 'no-cache',
+            cache: 'no-store',
             signal: controller.signal,
           }
         );
@@ -191,8 +230,8 @@ export default function App() {
 
         const data: ApiResponse<HistoryEntry> = await res.json();
         if (data.success && data.history) {
-          setHistory(data.history);
-        } else if (data.error) {
+          setHistory(mergeWithPending(data.history));
+        } else if (data.error && !silent) {
           toast.error(`List: ${data.error}`, { id: 'fetch-error' });
         }
       } catch (e) {
@@ -206,10 +245,45 @@ export default function App() {
             ? e.message
             : 'Connection error';
         console.warn('History fetch failed:', msg);
-        toast.error(msg, { id: 'fetch-error' });
+        if (!silent) toast.error(msg, { id: 'fetch-error' });
       }
     },
-    [apiUrl]
+    [apiUrl, mergeWithPending]
+  );
+
+  const fetchAllHistory = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!apiUrl) return;
+      const silent = options?.silent ?? true;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort('timeout'), 15000);
+
+      try {
+        const res = await fetch(
+          `${apiUrl}?action=get_history&_t=${Date.now()}`,
+          {
+            mode: 'cors',
+            cache: 'no-store',
+            signal: controller.signal,
+          }
+        );
+
+        clearTimeout(timeoutId);
+        if (!res.ok) throw new Error(`Server ${res.status}`);
+
+        const data: ApiResponse<HistoryEntry> = await res.json();
+        if (data.success && Array.isArray(data.history) && data.history.length > 0) {
+          setAllHistory(mergeWithPending(data.history));
+        }
+      } catch (e) {
+        clearTimeout(timeoutId);
+        if (!silent) {
+          const msg = e instanceof Error ? e.message : 'Connection error';
+          toast.error(msg, { id: 'fetch-all-error' });
+        }
+      }
+    },
+    [apiUrl, mergeWithPending]
   );
 
   const fetchProducts = useCallback(async () => {
@@ -218,9 +292,9 @@ export default function App() {
     const timeoutId = setTimeout(() => controller.abort('timeout'), 15000);
 
     try {
-      const res = await fetch(`${apiUrl}?action=get_products`, {
+      const res = await fetch(`${apiUrl}?action=get_products&_t=${Date.now()}`, {
         mode: 'cors',
-        cache: 'no-cache',
+        cache: 'no-store',
         signal: controller.signal,
       });
 
@@ -248,6 +322,29 @@ export default function App() {
       throw new Error(errorMsg);
     }
   }, [apiUrl]);
+
+  const refreshLiveData = useCallback(
+    async (options?: { silent?: boolean; includeProducts?: boolean }) => {
+      if (!user || !apiUrl || !navigator.onLine || isPollingRef.current) return;
+      const silent = options?.silent ?? true;
+      isPollingRef.current = true;
+      if (!silent) setIsRefreshingStock(true);
+      try {
+        const tasks: Promise<unknown>[] = [
+          fetchHistory(user, { silent }),
+          fetchAllHistory({ silent }),
+        ];
+        if (options?.includeProducts) {
+          tasks.push(fetchProducts().catch(() => {}));
+        }
+        await Promise.allSettled(tasks);
+      } finally {
+        isPollingRef.current = false;
+        if (!silent) setIsRefreshingStock(false);
+      }
+    },
+    [user, apiUrl, fetchHistory, fetchAllHistory, fetchProducts]
+  );
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -356,13 +453,16 @@ export default function App() {
 
     if (successCount > 0) {
       toast.success(`${t.toastSaved}: ${successCount}`, { id: toastId });
-      if (user) fetchHistory(user);
+      if (user) {
+        fetchHistory(user, { silent: true });
+        fetchAllHistory({ silent: true });
+      }
     } else if (failCount > 0) {
       toast.error(t.syncError, { id: toastId });
     } else {
       toast.dismiss(toastId);
     }
-  }, [isOnline, pendingSyncs, apiUrl, isSyncing, user, fetchHistory]);
+  }, [isOnline, pendingSyncs, apiUrl, isSyncing, user, fetchHistory, fetchAllHistory]);
 
   const removePendingSync = (id: string) => {
     setPendingSyncs((prev) => prev.filter((s) => s.id !== id));
@@ -406,7 +506,10 @@ export default function App() {
       if (data.success) {
         setPendingSyncs((prev) => prev.filter((s) => s.id !== id));
         toast.success(t.toastSaved, { id: toastId });
-        if (user) fetchHistory(user);
+        if (user) {
+          fetchHistory(user, { silent: true });
+          fetchAllHistory({ silent: true });
+        }
       } else {
         setPendingSyncs((prev) =>
           prev.map((s) =>
@@ -489,11 +592,34 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (user && apiUrl) {
-      fetchHistory(user).catch(() => {});
-      fetchProducts().catch(() => {});
-    }
-  }, [user, apiUrl, fetchHistory, fetchProducts]);
+    if (!user || !apiUrl) return;
+
+    // Initial full load
+    refreshLiveData({ silent: true, includeProducts: true });
+
+    // Live auto-sync every 10s so all users see updated stocks & rack locations
+    let tick = 0;
+    const interval = setInterval(() => {
+      if (document.hidden || !navigator.onLine || isSubmitting || isSyncing) return;
+      tick++;
+      refreshLiveData({ silent: true, includeProducts: tick % 6 === 0 });
+    }, 10000);
+
+    // Instant refresh when user unlocks phone or returns to app tab
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        refreshLiveData({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [user, apiUrl, isSubmitting, isSyncing, refreshLiveData]);
 
   const handleLogin = (username: string) => {
     const cleaned = username.trim();
@@ -549,6 +675,7 @@ export default function App() {
       ...entryData,
     };
     setHistory((prev) => [optimisticEntry, ...prev]);
+    setAllHistory((prev) => (prev.length > 0 ? [optimisticEntry, ...prev] : prev));
 
     if (!isOnline) {
       const newSync: PendingSync = {
@@ -593,9 +720,11 @@ export default function App() {
           duration: 2200,
         });
         setSelectedProduct(null);
-        fetchHistory(user).catch(() => {});
+        fetchHistory(user, { silent: true }).catch(() => {});
+        fetchAllHistory({ silent: true }).catch(() => {});
       } else {
         setHistory((prev) => prev.filter((e) => e.id !== tempId));
+        setAllHistory((prev) => prev.filter((e) => e.id !== tempId));
         toast.error(data.error || 'Could not save', { id: toastId });
       }
     } catch {
@@ -708,7 +837,8 @@ export default function App() {
       if (data.success) {
         toast.success(t.toastUpdated, { id: toastId });
         setEditingEntry(null);
-        fetchHistory(user).catch(() => {});
+        fetchHistory(user, { silent: true }).catch(() => {});
+        fetchAllHistory({ silent: true }).catch(() => {});
       } else {
         toast.error(data.error || 'Could not update', { id: toastId });
       }
@@ -1219,11 +1349,13 @@ export default function App() {
           {/* TAB 3: ALL STOCK & REPORT */}
           {activeTab === 'stock' && (
             <HistoryList
-              entries={history}
+              entries={allHistory.length > 0 ? allHistory : history}
               onEditLast={handleEditLast}
               mode="summary"
               products={products}
               presetLocations={PRESET_LOCATIONS}
+              onRefresh={() => refreshLiveData({ silent: false, includeProducts: true })}
+              isRefreshing={isRefreshingStock}
             />
           )}
         </main>
@@ -1247,7 +1379,12 @@ export default function App() {
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setActiveTab(id)}
+                  onClick={() => {
+                    setActiveTab(id);
+                    if (id === 'stock' || id === 'list') {
+                      refreshLiveData({ silent: true, includeProducts: id === 'stock' });
+                    }
+                  }}
                   className={cn(
                     'flex flex-col items-center justify-center gap-1 transition-colors',
                     active ? 'text-natural-accent' : 'text-natural-muted'

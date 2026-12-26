@@ -17,6 +17,7 @@ import {
   Box,
   ChevronDown,
   ClipboardCheck,
+  RefreshCcw,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -76,6 +77,8 @@ interface HistoryListProps {
   onGoToEntry?: () => void;
   products?: Product[];
   presetLocations?: string[];
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
 }
 
 interface ItemStockAllocation {
@@ -135,6 +138,8 @@ export default function HistoryList({
   onGoToEntry,
   products = [],
   presetLocations = PRESET_LOCATIONS,
+  onRefresh,
+  isRefreshing = false,
 }: HistoryListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('date');
@@ -1265,15 +1270,29 @@ export default function HistoryList({
             </h2>
             <p className="text-xs text-natural-muted mt-0.5">{t.dashSubtitle}</p>
           </div>
-          {rackFilter !== 'all' && (
-            <button
-              type="button"
-              onClick={() => setRackFilter('all')}
-              className="min-h-[34px] px-2.5 rounded-lg bg-natural-bg text-xs font-bold text-natural-text shrink-0"
-            >
-              {t.dashAllRacks}
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {rackFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setRackFilter('all')}
+                className="min-h-[36px] px-2.5 rounded-xl bg-natural-bg text-xs font-bold text-natural-text"
+              >
+                {t.dashAllRacks}
+              </button>
+            )}
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                aria-label={t.refreshItems}
+                className="min-h-[36px] px-3 rounded-xl bg-natural-bg active:bg-natural-border border border-natural-border text-xs font-bold text-natural-text flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <RefreshCcw className={cn('w-3.5 h-3.5', isRefreshing && 'animate-spin')} />
+                <span>{t.refreshItems}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 3 Big Color Status Counters (Tap to Filter) */}
