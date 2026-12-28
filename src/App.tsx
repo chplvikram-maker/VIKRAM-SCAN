@@ -17,7 +17,7 @@ import {
   Clock,
   BarChart3,
   Edit2,
-  BookOpen,
+  PlayCircle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './lib/utils';
@@ -27,7 +27,7 @@ import Login from './components/Login';
 import InventoryForm from './components/InventoryForm';
 import HistoryList from './components/HistoryList';
 import LocationPicker from './components/LocationPicker';
-import TrainingGuide from './components/TrainingGuide';
+import FeatureVideoModal from './components/FeatureVideoModal';
 import { PRESET_LOCATIONS } from './lib/locations';
 import { Product, HistoryEntry, ApiResponse, PendingSync } from './types';
 
@@ -78,22 +78,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('entry');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [editingEntry, setEditingEntry] = useState<HistoryEntry | null>(null);
-  const [showGuide, setShowGuide] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('training_guide_seen') !== '1';
-    } catch {
-      return false;
-    }
-  });
-
-  const handleCloseGuide = () => {
-    setShowGuide(false);
-    try {
-      localStorage.setItem('training_guide_seen', '1');
-    } catch {
-      // ignore storage errors
-    }
-  };
+  const [showVideo, setShowVideo] = useState(false);
 
   const [history, setHistory] = useState<HistoryEntry[]>(() => {
     try {
@@ -261,28 +246,71 @@ export default function App() {
     async (username: string, options?: { silent?: boolean }) => {
       if (!apiUrl) return;
       const silent = options?.silent ?? false;
+      const cleanName = username.trim();
+      const titleCase =
+        cleanName.charAt(0).toUpperCase() + cleanName.slice(1).toLowerCase();
+      const variants = Array.from(
+        new Set([
+          cleanName,
+          cleanName.toUpperCase(),
+          titleCase,
+          cleanName.toLowerCase(),
+        ].filter(Boolean))
+      );
+
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort('timeout'), 15000);
 
       try {
-        const res = await fetch(
-          `${apiUrl}?action=get_history&username=${encodeURIComponent(username)}&_t=${Date.now()}`,
-          {
-            mode: 'cors',
-            cache: 'no-store',
-            signal: controller.signal,
-          }
+        const responses = await Promise.allSettled(
+          variants.map(async (variant) => {
+            const res = await fetch(
+              `${apiUrl}?action=get_history&username=${encodeURIComponent(variant)}&_t=${Date.now()}`,
+              {
+                mode: 'cors',
+                cache: 'no-store',
+                signal: controller.signal,
+              }
+            );
+            if (!res.ok) throw new Error(`Server ${res.status}`);
+            const data: ApiResponse<HistoryEntry> = await res.json();
+            return { variant, data };
+          })
         );
 
         clearTimeout(timeoutId);
-        if (!res.ok) throw new Error(`Server ${res.status}`);
 
-        const data: ApiResponse<HistoryEntry> = await res.json();
-        if (data.success && Array.isArray(data.history)) {
-          const normalized = data.history.map((e, i) => normalizeHistoryEntry(e, i));
-          setHistory(mergeWithPending(normalized, username));
-        } else if (data.error && !silent) {
-          toast.error(`List: ${data.error}`, { id: 'fetch-error' });
+        const combined: HistoryEntry[] = [];
+        const seen = new Set<string>();
+        let anySuccess = false;
+        let lastError = '';
+
+        responses.forEach((result) => {
+          if (result.status !== 'fulfilled') return;
+          const { variant, data } = result.value;
+          if (data.success && Array.isArray(data.history)) {
+            anySuccess = true;
+            data.history.forEach((raw, i) => {
+              const entry = normalizeHistoryEntry(raw, i);
+              if (!entry.username) entry.username = variant;
+              const dedupeKey = `${entry.date}|${entry.barcode}|${entry.quantity}|${entry.type}|${entry.location}`;
+              if (!seen.has(dedupeKey)) {
+                seen.add(dedupeKey);
+                combined.push(entry);
+              }
+            });
+          } else if (data.error) {
+            lastError = data.error;
+          }
+        });
+
+        if (anySuccess) {
+          combined.sort(
+            (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+          );
+          setHistory(mergeWithPending(combined, username));
+        } else if (lastError && !silent) {
+          toast.error(`List: ${lastError}`, { id: 'fetch-error' });
         }
       } catch (e) {
         clearTimeout(timeoutId);
@@ -1053,18 +1081,16 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              data-tour="guide-btn"
               onClick={() => {
-                setActiveTab('entry');
                 setShowRackEditor(false);
                 setShowItemDropdown(false);
-                setShowGuide(true);
+                setShowVideo(true);
               }}
-              aria-label={t.guideBtnLabel}
-              className="min-h-[44px] px-3 rounded-xl bg-natural-accent/10 active:bg-natural-accent/20 text-natural-accent text-xs font-extrabold flex items-center gap-1.5"
+              aria-label="Watch feature video"
+              className="min-h-[44px] px-3 rounded-xl bg-natural-accent/10 active:bg-natural-accent/20 text-natural-accent text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <BookOpen className="w-4 h-4" />
-              <span>{t.guideBtnLabel}</span>
+              <PlayCircle className="w-4 h-4" />
+              <span>Video</span>
             </button>
             <button
               type="button"
@@ -1204,7 +1230,6 @@ export default function App() {
                 {/* Big Current Rack Tap Card */}
                 <button
                   type="button"
-                  data-tour="location-card"
                   onClick={() => setShowRackEditor((v) => !v)}
                   className="w-full px-3.5 py-3 rounded-2xl bg-natural-screen border border-natural-border active:bg-natural-bg flex items-center gap-3 text-left"
                 >
@@ -1286,7 +1311,6 @@ export default function App() {
 
                   <button
                     type="button"
-                    data-tour="refresh-btn"
                     onClick={() => {
                       toast.promise(fetchProducts(), {
                         loading: t.toastRefreshLoading,
@@ -1307,7 +1331,6 @@ export default function App() {
                     <Search className="w-5 h-5 text-natural-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
-                      data-tour="search-input"
                       value={itemSearch}
                       onFocus={() => setShowItemDropdown(true)}
                       onClick={() => setShowItemDropdown(true)}
@@ -1440,7 +1463,6 @@ export default function App() {
 
         {/* Fixed Mobile Bottom Navigation */}
         <nav
-          data-tour="bottom-nav"
           aria-label="Main navigation"
           className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-30 bg-white border-t border-natural-border pb-safe"
         >
@@ -1527,9 +1549,11 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Interactive Virtual Training Guide */}
+        {/* Animated Feature Explainer Video Modal */}
         <AnimatePresence>
-          {showGuide && <TrainingGuide onClose={handleCloseGuide} />}
+          {showVideo && (
+            <FeatureVideoModal onClose={() => setShowVideo(false)} />
+          )}
         </AnimatePresence>
       </div>
     </div>
